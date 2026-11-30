@@ -76,11 +76,13 @@ fun LastMileAppScreen() {
     var showGachaDialog by remember { mutableStateOf(false) }
     var showShopDialog by remember { mutableStateOf(false) }
     var showDexDialog by remember { mutableStateOf(false) }
+    var showDebugDialog by remember { mutableStateOf(false) }
     var activeBattle by remember { mutableStateOf<FieldSpawn?>(null) }
 
     var currentLocation by remember { mutableStateOf(LatLng(35.6812, 139.7671)) }
     var destination by remember { mutableStateOf<LatLng?>(null) }
     var lastCenteredTarget by remember { mutableStateOf<LatLng?>(null) }
+    var lastSpawnCenter by remember { mutableStateOf<LatLng?>(null) }
     var stations by remember { mutableStateOf<List<BikeStation>>(emptyList()) }
     var fieldSpawns by remember { mutableStateOf<List<FieldSpawn>>(emptyList()) }
     var coinDrops by remember { mutableStateOf<List<CoinDrop>>(emptyList()) }
@@ -174,9 +176,11 @@ fun LastMileAppScreen() {
     }
 
     LaunchedEffect(currentLocation) {
-        if (fieldSpawns.isEmpty()) {
+        val movedFar = lastSpawnCenter?.let { distanceBetween(it, currentLocation) > 150f } ?: true
+        if (fieldSpawns.isEmpty() || movedFar) {
             fieldSpawns = spawnNearbyBrainrots(currentLocation, 6)
             coinDrops = spawnNearbyCoins(currentLocation)
+            lastSpawnCenter = currentLocation
         }
         val fetched = fetchNearbyHelloCycling(currentLocation.latitude, currentLocation.longitude)
         stations = fetched
@@ -198,12 +202,13 @@ fun LastMileAppScreen() {
     val activeBuffs = remember(playerStats) {
         val list = mutableListOf<String>()
         playerStats.companionMonster?.let { c ->
-            list.add("⭐お供:${c.emoji}${companionSkillDesc(c)}")
+            val intimacy = playerStats.currentCompanionIntimacy
+            list.add("⭐お供:${c.emoji}❤️$intimacy/$MAX_INTIMACY ${companionSkillDesc(c, intimacy)}")
         }
         if (playerStats.nextUncaughtRadar) list.add("🧭未取得確定")
         if (playerStats.nextRareIncense) list.add("✨SR以上確定")
         playerStats.nextHabitatFilter?.let { list.add(if (it == "街") "🏙️街のみ" else "🌴ジャングルのみ") }
-        if (playerStats.xpBoostBattlesLeft > 0) list.add("👟XP2倍(残${playerStats.xpBoostBattlesLeft})")
+        if (playerStats.xpBoostBattlesLeft > 0) list.add("👟コイン2倍(残${playerStats.xpBoostBattlesLeft})")
         list
     }
 
@@ -250,7 +255,7 @@ fun LastMileAppScreen() {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val upgradeText = if (playerStats.equippedWeaponUpgrade > 0) "+${playerStats.equippedWeaponUpgrade}" else ""
+                            val upgradeText = if (playerStats.equippedWeaponUpgradeLevel > 0) "+${playerStats.equippedWeaponUpgradeLevel}" else ""
                             Text(
                                 text = "Lv.${playerStats.level} ATK:${playerStats.totalAtk} (${playerStats.equippedWeapon.emoji}$upgradeText)",
                                 fontWeight = FontWeight.Bold,
@@ -270,7 +275,7 @@ fun LastMileAppScreen() {
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         LinearProgressIndicator(
-                            progress = { playerStats.currentLevelXp / 100f },
+                            progress = { playerStats.levelProgress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(5.dp)
@@ -321,6 +326,26 @@ fun LastMileAppScreen() {
                             val usedRadar = playerStats.nextUncaughtRadar
                             val usedIncense = playerStats.nextRareIncense
                             val usedHabitat = playerStats.nextHabitatFilter
+                            val hasExploreItem = usedRadar || usedIncense || usedHabitat != null
+
+                            val cooldownMs = 60 * 60 * 1000L // 1時間
+                            val moveUnlockMeters = 100f      // 100m移動で解除
+                            val lastExplore = gameStorage.getLastExploreRecord()
+
+                            if (!hasExploreItem && lastExplore != null) {
+                                val (lastLoc, lastTime) = lastExplore
+                                val distFromLast = distanceBetween(lastLoc, currentLocation)
+                                val elapsed = System.currentTimeMillis() - lastTime
+                                if (distFromLast < moveUnlockMeters && elapsed < cooldownMs) {
+                                    val remainSec = ((cooldownMs - elapsed) / 1000L).coerceAtLeast(1L)
+                                    val remainMin = remainSec / 60L
+                                    val remainS = remainSec % 60L
+                                    val timeLabel = if (remainMin > 0) "${remainMin}分${remainS}秒" else "${remainS}秒"
+                                    val needMeters = (moveUnlockMeters - distFromLast).roundToInt().coerceAtLeast(1)
+                                    statusText = "⏳ 同じ場所ではあと${timeLabel}後に探索可能（あと約${needMeters}m移動で即解除！）"
+                                    return@OutlinedButton
+                                }
+                            }
 
                             val newSpawns = spawnNearbyBrainrots(
                                 center = currentLocation,
@@ -333,6 +358,8 @@ fun LastMileAppScreen() {
                             val newCoins = spawnNearbyCoins(currentLocation)
                             fieldSpawns = newSpawns
                             coinDrops = newCoins
+                            lastSpawnCenter = currentLocation
+                            gameStorage.saveExploreRecord(currentLocation)
                             playerStats = gameStorage.consumeExplorationBuffs()
 
                             val effectNotes = mutableListOf<String>()
@@ -402,6 +429,24 @@ fun LastMileAppScreen() {
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
+                if (DEBUG_MODE_ENABLED) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Surface(
+                        color = Color(0xFFFEE2E2),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .border(1.dp, Color(0xFFDC2626), RoundedCornerShape(12.dp))
+                            .clickable { showDebugDialog = true }
+                    ) {
+                        Text(
+                            text = "🛠️DBG",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFB91C1C),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -430,82 +475,90 @@ fun LastMileAppScreen() {
             ) {
                 // シェアサイクルポート（HELLO CYCLING）
                 stations.forEach { st ->
-                    val state = remember(st.id) { MarkerState(position = LatLng(st.lat, st.lon)) }
-                    Marker(
-                        state = state,
-                        title = "🚲 ${st.name}",
-                        snippet = "空き: ${st.bikesAvailable}台",
-                        icon = runCatching {
-                            BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
-                        }.getOrNull()
-                    )
+                    key(st.id) {
+                        val state = remember(st.id) { MarkerState(position = LatLng(st.lat, st.lon)) }
+                        Marker(
+                            state = state,
+                            title = "🚲 ${st.name}",
+                            snippet = "空き: ${st.bikesAvailable}台",
+                            icon = runCatching {
+                                BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
+                            }.getOrNull()
+                        )
+                    }
                 }
 
                 // フィールド上のドロップコイン（タップで即獲得）
                 coinDrops.forEach { drop ->
-                    val state = remember(drop.dropId) { MarkerState(position = drop.location) }
-                    val coinIcon = remember(drop.dropId) {
-                        runCatching { BitmapDescriptorFactory.fromBitmap(coinBitmap) }.getOrNull()
-                    }
-                    Marker(
-                        state = state,
-                        title = "🪙 ドロップコイン (+${drop.amount}🪙)",
-                        anchor = Offset(0.5f, 0.5f),
-                        icon = coinIcon,
-                        onClick = {
-                            playerStats = gameStorage.addCoins(drop.amount)
-                            coinDrops = coinDrops.filter { it.dropId != drop.dropId }
-                            statusText = "🪙 フィールドのコイン（+${drop.amount}🪙）を拾った！"
-                            true
+                    key(drop.dropId) {
+                        val state = remember(drop.dropId) { MarkerState(position = drop.location) }
+                        val coinIcon = remember(drop.dropId) {
+                            runCatching { BitmapDescriptorFactory.fromBitmap(coinBitmap) }.getOrNull()
                         }
-                    )
+                        Marker(
+                            state = state,
+                            title = "🪙 ドロップコイン (+${drop.amount}🪙)",
+                            anchor = Offset(0.5f, 0.5f),
+                            icon = coinIcon,
+                            onClick = {
+                                playerStats = gameStorage.addCoins(drop.amount)
+                                coinDrops = coinDrops.filter { it.dropId != drop.dropId }
+                                statusText = "🪙 フィールドのコイン（+${drop.amount}🪙）を拾った！"
+                                true
+                            }
+                        )
+                    }
                 }
 
                 // フィールド上のブレインロット（タップでバトル / 既得スキップ）
                 fieldSpawns.forEach { spawn ->
-                    val state = remember(spawn.spawnId) { MarkerState(position = spawn.location) }
-                    val monsterIcon = remember(spawn.monster.id) {
-                        runCatching {
-                            BitmapDescriptorFactory.fromBitmap(
-                                createMonsterMarkerBitmap(context, spawn.monster)
-                            )
-                        }.getOrNull()
-                    }
-                    Marker(
-                        state = state,
-                        title = "${spawn.monster.name} [${spawn.monster.rarity}]",
-                        anchor = Offset(0.5f, 0.5f),
-                        icon = monsterIcon,
-                        onClick = {
-                            val isCaught = playerStats.caughtMonsterIds.contains(spawn.monster.id)
-                            if (playerStats.skipCaughtBattle && isCaught) {
-                                val won = simulateQuickBattle(playerStats, spawn.monster)
-                                if (won) {
-                                    val (updated, gainedCoins, gainedXp) = gameStorage.recordMonsterCatch(spawn.monster)
-                                    playerStats = updated
-                                    fieldSpawns = fieldSpawns.filter { it.spawnId != spawn.spawnId }
-                                    statusText = "⚡スキップ勝利！${spawn.monster.name} (+${gainedCoins}🪙 / +${gainedXp}XP)"
-                                } else {
-                                    statusText = "⚡スキップ敗北… ${spawn.monster.name} は強すぎた！武器を強化しよう"
-                                }
-                            } else {
-                                activeBattle = spawn
-                            }
-                            true
+                    key(spawn.spawnId) {
+                        val state = remember(spawn.spawnId) { MarkerState(position = spawn.location) }
+                        val monsterIcon = remember(spawn.spawnId) {
+                            runCatching {
+                                BitmapDescriptorFactory.fromBitmap(
+                                    createMonsterMarkerBitmap(context, spawn.monster)
+                                )
+                            }.getOrNull()
                         }
-                    )
+                        Marker(
+                            state = state,
+                            title = "${spawn.monster.name} [${spawn.monster.rarity}]",
+                            anchor = Offset(0.5f, 0.5f),
+                            icon = monsterIcon,
+                            onClick = {
+                                val isCaught = playerStats.caughtMonsterIds.contains(spawn.monster.id)
+                                if (playerStats.skipCaughtBattle && isCaught) {
+                                    val won = simulateQuickBattle(playerStats, spawn.monster)
+                                    if (won) {
+                                        val (updated, gainedCoins, _) = gameStorage.recordMonsterCatch(spawn.monster)
+                                        playerStats = updated
+                                        fieldSpawns = fieldSpawns.filter { it.spawnId != spawn.spawnId }
+                                        statusText = "⚡スキップ勝利！${spawn.monster.name} (+${gainedCoins}🪙)"
+                                    } else {
+                                        statusText = "⚡スキップ敗北… ${spawn.monster.name} は強すぎた！武器を強化しよう"
+                                    }
+                                } else {
+                                    activeBattle = spawn
+                                }
+                                true
+                            }
+                        )
+                    }
                 }
 
                 // 目的地ピン
                 destination?.let { dest ->
-                    val destState = remember(dest) { MarkerState(position = dest) }
-                    Marker(
-                        state = destState,
-                        title = "目的地",
-                        icon = runCatching {
-                            BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
-                        }.getOrNull()
-                    )
+                    key(dest) {
+                        val destState = remember(dest) { MarkerState(position = dest) }
+                        Marker(
+                            state = destState,
+                            title = "目的地",
+                            icon = runCatching {
+                                BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
+                            }.getOrNull()
+                        )
+                    }
                 }
             }
         }
@@ -530,7 +583,7 @@ fun LastMileAppScreen() {
                     ) {
                         val distM = distanceBetween(currentLocation, dest).roundToInt()
                         Text(
-                            text = "目的地まで 約${distM}m (+15🪙)",
+                            text = "目的地まで 約${distM}m (+10🪙)",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
@@ -609,16 +662,40 @@ fun LastMileAppScreen() {
         BrainrotDexDialog(
             caughtIds = playerStats.caughtMonsterIds,
             companionId = playerStats.companionMonsterId,
+            intimacyMap = playerStats.companionIntimacy,
             onSetCompanion = { mId ->
                 playerStats = gameStorage.setCompanion(mId)
                 val comp = playerStats.companionMonster
                 statusText = if (comp != null) {
-                    "⭐ ${comp.name} をお供にした！（${companionSkillDesc(comp)}）"
+                    val intimacy = playerStats.currentCompanionIntimacy
+                    "⭐ ${comp.name} をお供にした！（❤️$intimacy/$MAX_INTIMACY｜${companionSkillDesc(comp, intimacy)}）"
                 } else {
                     "お供を外しました"
                 }
             },
             onDismiss = { showDexDialog = false }
+        )
+    }
+
+    if (DEBUG_MODE_ENABLED && showDebugDialog) {
+        DebugModeDialog(
+            stats = playerStats,
+            onSetLevel = { lv -> playerStats = gameStorage.debugSetLevel(lv) },
+            onAddCoins = { d -> playerStats = gameStorage.debugAddCoins(d) },
+            onSetCoins = { amt -> playerStats = gameStorage.debugSetCoins(amt) },
+            onSetWeaponLevel = { lv -> playerStats = gameStorage.debugSetEquippedWeaponLevel(lv) },
+            onSetCompanionIntimacy = { v -> playerStats = gameStorage.debugSetCompanionIntimacy(v) },
+            onResetCooldown = {
+                gameStorage.debugResetExploreCooldown()
+                statusText = "🛠️ 探索クールダウンを解除しました"
+            },
+            onUnlockAllDex = { playerStats = gameStorage.debugUnlockAllDex() },
+            onUnlockAllWeapons = { playerStats = gameStorage.debugUnlockAllWeapons() },
+            onResetAllData = {
+                playerStats = gameStorage.debugResetAllData()
+                statusText = "🛠️ セーブデータを初期化しました"
+            },
+            onDismiss = { showDebugDialog = false }
         )
     }
 
@@ -630,10 +707,10 @@ fun LastMileAppScreen() {
                 playerStats = gameStorage.consumeBattleItem(itemType)
             },
             onWin = {
-                val (updated, gainedCoins, gainedXp) = gameStorage.recordMonsterCatch(spawn.monster)
+                val (updated, gainedCoins, _) = gameStorage.recordMonsterCatch(spawn.monster)
                 playerStats = updated
                 fieldSpawns = fieldSpawns.filter { it.spawnId != spawn.spawnId }
-                statusText = "${spawn.monster.name} をゲット！(+${gainedCoins}🪙 / +${gainedXp}XP)"
+                statusText = "${spawn.monster.name} をゲット！(+${gainedCoins}🪙)"
                 activeBattle = null
             },
             onEscapeOrLose = {

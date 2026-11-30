@@ -81,6 +81,7 @@ fun ItemShopDialog(
                             "item_incense" -> stats.nextRareIncense
                             "item_city" -> stats.nextHabitatFilter == "街"
                             "item_jungle" -> stats.nextHabitatFilter == "ジャングル"
+                            "item_stone" -> stats.equippedWeaponUpgradeLevel >= MAX_WEAPON_UPGRADE_LEVEL
                             else -> false
                         }
                         val statusBadge = when (item.id) {
@@ -91,7 +92,15 @@ fun ItemShopDialog(
                             "item_potion" -> "所持: ${stats.potionCount}"
                             "item_tabasco" -> "所持: ${stats.tabascoCount}"
                             "item_stun" -> "所持: ${stats.stunCount}"
-                            "item_stone" -> "現在 +${stats.equippedWeaponUpgrade}"
+                            "item_stone" -> {
+                                val lv = stats.equippedWeaponUpgradeLevel
+                                if (lv >= MAX_WEAPON_UPGRADE_LEVEL) {
+                                    "Lv.MAX"
+                                } else {
+                                    val rate = weaponUpgradeSuccessRate(stats.equippedWeapon.rarity, lv)
+                                    "+$lv/$MAX_WEAPON_UPGRADE_LEVEL (成功率${rate}%)"
+                                }
+                            }
                             "item_oil" -> if (stats.xpBoostBattlesLeft > 0) "残${stats.xpBoostBattlesLeft}戦" else null
                             else -> null
                         }
@@ -196,7 +205,7 @@ fun WeaponGachaDialog(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val ownedList = MasterData.weapons.filter { stats.ownedWeaponIds.contains(it.id) }
-                    .sortedByDescending { it.atkBonus + (stats.weaponUpgrades[it.id] ?: 0) }
+                    .sortedByDescending { it.atkBonus + stats.weaponUpgradeAtkOf(it.id) }
 
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 220.dp),
@@ -204,8 +213,8 @@ fun WeaponGachaDialog(
                 ) {
                     items(ownedList) { w ->
                         val isEquipped = stats.equippedWeaponId == w.id
-                        val upg = stats.weaponUpgrades[w.id] ?: 0
-                        val totalWAtk = w.atkBonus + upg
+                        val upgLv = stats.weaponUpgradeLevelOf(w.id)
+                        val totalWAtk = w.atkBonus + stats.weaponUpgradeAtkOf(w.id)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -233,7 +242,7 @@ fun WeaponGachaDialog(
                                             color = rarityColorCompose(w.rarity)
                                         )
                                         Text(
-                                            if (upg > 0) "${w.name} (+$upg)" else w.name,
+                                            if (upgLv > 0) "${w.name} (+$upgLv)" else w.name,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp
                                         )
@@ -260,6 +269,7 @@ fun WeaponGachaDialog(
 fun BrainrotDexDialog(
     caughtIds: Set<String>,
     companionId: String?,
+    intimacyMap: Map<String, Int>,
     onSetCompanion: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -302,6 +312,7 @@ fun BrainrotDexDialog(
             ) {
                 items(filteredList) { m ->
                     val isCaught = caughtIds.contains(m.id)
+                    val intimacy = (intimacyMap[m.id] ?: 0).coerceIn(0, MAX_INTIMACY)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -355,12 +366,12 @@ fun BrainrotDexDialog(
                             }
                             if (isCaught) {
                                 Text(
-                                    text = "生息: ${m.habitat} / モチーフ: ${m.motif}",
+                                    text = "生息: ${m.habitat} / ❤️親密度 $intimacy/$MAX_INTIMACY",
                                     fontSize = 11.sp,
                                     color = Color(0xFF4B5563)
                                 )
                                 Text(
-                                    text = "スキル: ${m.skillName}（${companionSkillDesc(m)}）",
+                                    text = "スキル: ${m.skillName}（${companionSkillDesc(m, intimacy)}）",
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -382,6 +393,8 @@ fun BrainrotDexDialog(
     )
 
     selectedMonster?.let { m ->
+        val intimacy = (intimacyMap[m.id] ?: 0).coerceIn(0, MAX_INTIMACY)
+        val isMax = intimacy >= MAX_INTIMACY
         AlertDialog(
             onDismissRequest = { selectedMonster = null },
             title = {
@@ -395,6 +408,32 @@ fun BrainrotDexDialog(
                     MonsterAvatar(monster = m, size = 88.dp, borderWidth = 3.dp, emojiFontSize = 44.sp)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(m.englishName, fontSize = 12.sp, color = Color.Gray, textAlign = TextAlign.Center)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // 親密度ゲージ
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (isMax) "❤️ 親密度 MAX!" else "❤️ 親密度",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDB2777)
+                        )
+                        Text(
+                            text = "$intimacy / $MAX_INTIMACY",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFDB2777)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    LinearProgressIndicator(
+                        progress = { intimacy.toFloat() / MAX_INTIMACY.toFloat() },
+                        color = Color(0xFFEC4899),
+                        modifier = Modifier.fillMaxWidth().height(7.dp)
+                    )
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Surface(
@@ -407,7 +446,12 @@ fun BrainrotDexDialog(
                             Text("生息エリア: ${m.habitat}タイプ", fontSize = 12.sp)
                             Text("モチーフ: ${m.motif}", fontSize = 12.sp)
                             Text("出現場所: ${m.spawnPlace}", fontSize = 12.sp)
-                            Text("お供スキル: ${m.skillName}（${companionSkillDesc(m)}）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                            val skillText = if (isMax) {
+                                "${m.skillName}（${companionSkillDesc(m, MAX_INTIMACY)} / MAX）"
+                            } else {
+                                "${m.skillName}（現在: ${companionSkillDesc(m, intimacy)} / MAX時: ${companionSkillDesc(m, MAX_INTIMACY)}）"
+                            }
+                            Text("お供スキル: $skillText", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(m.description, fontSize = 12.sp)
                         }
@@ -469,10 +513,9 @@ fun BattleDialog(
         monsterHp = nextMonsterHp
 
         if (nextMonsterHp <= 0) {
-            val coinPreview = (monster.rewardCoins * (1.0 + playerStats.companionCoinPercent / 100.0)).roundToInt()
-            val xpBase = (monster.rewardXp * (1.0 + playerStats.companionXpPercent / 100.0)).roundToInt()
-            val xpPreview = if (playerStats.xpBoostBattlesLeft > 0) "${xpBase * 2}XP (2倍!)" else "${xpBase}XP"
-            battleLog = "${playerStats.equippedWeapon.name} で ${dmg} ダメージ！\n勝利！ ${monster.name} をゲットした！\n(+${coinPreview}🪙 / +$xpPreview)"
+            val coinBase = (monster.rewardCoins * (1.0 + playerStats.companionCoinPercent / 100.0)).roundToInt()
+            val coinPreview = if (playerStats.xpBoostBattlesLeft > 0) "${coinBase * 2}🪙 (2倍!)" else "${coinBase}🪙"
+            battleLog = "${playerStats.equippedWeapon.name} で ${dmg} ダメージ！\n勝利！ ${monster.name} をゲットした！\n(+$coinPreview)"
             battleState = "WIN"
             return
         }
@@ -671,6 +714,259 @@ fun BattleDialog(
                 "LOSE" -> Button(onClick = onEscapeOrLose) { Text("撤退する") }
                 else -> TextButton(onClick = onEscapeOrLose) { Text("にげる") }
             }
+        }
+    )
+}
+
+@Composable
+fun DebugModeDialog(
+    stats: PlayerStats,
+    onSetLevel: (Int) -> Unit,
+    onAddCoins: (Int) -> Unit,
+    onSetCoins: (Int) -> Unit,
+    onSetWeaponLevel: (Int) -> Unit,
+    onSetCompanionIntimacy: (Int) -> Unit,
+    onResetCooldown: () -> Unit,
+    onUnlockAllDex: () -> Unit,
+    onUnlockAllWeapons: () -> Unit,
+    onResetAllData: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("🛠️ デバッグモード", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (feedback != null) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = feedback!!,
+                                fontSize = 11.sp,
+                                color = Color(0xFF047857),
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                }
+
+                // レベル変更
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        Text("プレイヤーレベル: Lv.${stats.level} (XP: ${stats.xp})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(-10, -1, 1, 10).forEach { diff ->
+                                OutlinedButton(
+                                    onClick = {
+                                        val nextLv = (stats.level + diff).coerceIn(1, 99)
+                                        onSetLevel(nextLv)
+                                        feedback = "レベルを Lv.$nextLv に変更しました"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                                ) {
+                                    Text(if (diff > 0) "+$diff" else "$diff", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // コイン変更
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        Text("所持コイン: 🪙 ${stats.coins}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onAddCoins(100)
+                                    feedback = "コインを +100 しました"
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            ) { Text("+100", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    onAddCoins(1000)
+                                    feedback = "コインを +1000 しました"
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            ) { Text("+1000", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    onSetCoins(0)
+                                    feedback = "コインを 0 にしました"
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            ) { Text("0にする", fontSize = 11.sp) }
+                        }
+                    }
+                }
+
+                // 装備中武器の強化レベル変更
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            "装備武器強化: ${stats.equippedWeapon.emoji}${stats.equippedWeapon.name} (+${stats.equippedWeaponUpgradeLevel}/$MAX_WEAPON_UPGRADE_LEVEL)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val next = (stats.equippedWeaponUpgradeLevel - 1).coerceAtLeast(0)
+                                    onSetWeaponLevel(next)
+                                    feedback = "武器強化を +$next に変更しました"
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            ) { Text("-1", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    val next = (stats.equippedWeaponUpgradeLevel + 1).coerceAtMost(MAX_WEAPON_UPGRADE_LEVEL)
+                                    onSetWeaponLevel(next)
+                                    feedback = "武器強化を +$next に変更しました"
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            ) { Text("+1", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    onSetWeaponLevel(MAX_WEAPON_UPGRADE_LEVEL)
+                                    feedback = "武器強化を MAX(+$MAX_WEAPON_UPGRADE_LEVEL) にしました"
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                            ) { Text("MAX", fontSize = 11.sp) }
+                        }
+                    }
+                }
+
+                // お供の親密度変更
+                item {
+                    val comp = stats.companionMonster
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, Color.LightGray, RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            if (comp != null) "お供親密度: ${comp.emoji}${comp.name} (❤️${stats.currentCompanionIntimacy}/$MAX_INTIMACY)"
+                            else "お供親密度: お供未設定",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        if (comp != null) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val next = (stats.currentCompanionIntimacy + 10).coerceAtMost(MAX_INTIMACY)
+                                        onSetCompanionIntimacy(next)
+                                        feedback = "親密度を $next/$MAX_INTIMACY に変更しました"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                                ) { Text("+10", fontSize = 11.sp) }
+                                OutlinedButton(
+                                    onClick = {
+                                        onSetCompanionIntimacy(MAX_INTIMACY)
+                                        feedback = "親密度を MAX($MAX_INTIMACY) にしました"
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                                ) { Text("MAX", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
+
+                // クイック操作
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = {
+                                onResetCooldown()
+                                feedback = "探索クールダウンを解除しました"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("🔄 探索クールダウン解除", fontSize = 12.sp) }
+
+                        Button(
+                            onClick = {
+                                onUnlockAllDex()
+                                feedback = "図鑑全${MasterData.brainrots.size}体を解放しました"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("📖 図鑑を全解放 (${MasterData.brainrots.size}体)", fontSize = 12.sp) }
+
+                        Button(
+                            onClick = {
+                                onUnlockAllWeapons()
+                                feedback = "全武器を解放しました"
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("⚔️ 武器を全解放", fontSize = 12.sp) }
+
+                        OutlinedButton(
+                            onClick = {
+                                onResetAllData()
+                                feedback = "セーブデータを初期化しました"
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("⚠️ セーブデータ初期化", fontSize = 12.sp) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("閉じる") }
         }
     )
 }
