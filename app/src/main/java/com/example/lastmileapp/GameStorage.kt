@@ -28,6 +28,11 @@ class GameStorage(context: Context) {
             val v = prefs.getInt("intimacy_${m.id}", 0)
             if (v > 0) intimacyMap[m.id] = v.coerceAtMost(MAX_INTIMACY)
         }
+        val duplicateMap = mutableMapOf<String, Int>()
+        MasterData.weapons.forEach { w ->
+            val d = prefs.getInt("dup_${w.id}", 0)
+            if (d > 0) duplicateMap[w.id] = d
+        }
         return PlayerStats(
             launchCount = prefs.getInt("launch_count", 0),
             totalDistanceMeters = prefs.getFloat("total_distance", 0f),
@@ -47,7 +52,12 @@ class GameStorage(context: Context) {
             xpBoostBattlesLeft = prefs.getInt("xp_boost_battles_left", 0),
             skipCaughtBattle = prefs.getBoolean("skip_caught_battle", false),
             companionMonsterId = prefs.getString("companion_monster_id", null),
-            companionIntimacy = intimacyMap
+            companionIntimacy = intimacyMap,
+            weaponDuplicates = duplicateMap,
+            arenaWinStreak = prefs.getInt("arena_win_streak", 0),
+            arenaBestWinStreak = prefs.getInt("arena_best_win_streak", 0),
+            defeatedSecretBoss = prefs.getBoolean("defeated_secret_boss", false),
+            hasAdSkipPass = prefs.getBoolean("has_ad_skip_pass", false)
         )
     }
 
@@ -83,7 +93,8 @@ class GameStorage(context: Context) {
 
     fun addDistance(meters: Float): PlayerStats {
         val current = loadStats()
-        val xpMult = 1.0 + (current.companionXpPercent / 100.0)
+        val passXpBonus = if (current.hasAdSkipPass) 0.20 else 0.0
+        val xpMult = 1.0 + (current.companionXpPercent / 100.0) + passXpBonus
         val gainedXp = ((meters / 10f) * xpMult).roundToInt().coerceAtLeast(1)
         val intimacyGain = (meters / 50f).toInt()
         val nextIntimacy = withAddedIntimacy(current.companionIntimacy, current.companionMonsterId, intimacyGain)
@@ -112,7 +123,8 @@ class GameStorage(context: Context) {
         val oldUnits = current.totalSteps / 100
         val newUnits = newTotalSteps / 100
         val gained = (newUnits - oldUnits).coerceAtLeast(0)
-        val xpMult = 1.0 + (current.companionXpPercent / 100.0)
+        val passXpBonus = if (current.hasAdSkipPass) 0.20 else 0.0
+        val xpMult = 1.0 + (current.companionXpPercent / 100.0) + passXpBonus
         val gainedXp = (gained * 5 * xpMult).roundToInt()
         val nextIntimacy = withAddedIntimacy(current.companionIntimacy, current.companionMonsterId, gained)
 
@@ -134,10 +146,26 @@ class GameStorage(context: Context) {
 
     fun addActionBonus(): PlayerStats = addCoins(10)
 
+    private fun rollGuaranteedSrOrHigherWeapon(): Weapon {
+        val srList = MasterData.weapons.filter { it.rarity == "SR" }
+        val ssrList = MasterData.weapons.filter { it.rarity == "SSR" }
+        val roll = Random.nextInt(100)
+        return when {
+            roll < 15 && ssrList.isNotEmpty() -> ssrList.random()
+            srList.isNotEmpty() -> srList.random()
+            ssrList.isNotEmpty() -> ssrList.random()
+            else -> rollWeaponGacha()
+        }
+    }
+
     fun pullGacha(): Pair<PlayerStats, Weapon>? {
         val current = loadStats()
         if (current.coins < GACHA_COST) return null
         val weapon = rollWeaponGacha()
+        val newDupMap = current.weaponDuplicates.toMutableMap()
+        if (current.ownedWeaponIds.contains(weapon.id)) {
+            newDupMap[weapon.id] = (newDupMap[weapon.id] ?: 0) + 1
+        }
         val newOwned = current.ownedWeaponIds + weapon.id
         val currentWeaponTotal = current.equippedWeapon.atkBonus + current.equippedWeaponUpgrade
         val newWeaponTotal = weapon.atkBonus + current.weaponUpgradeAtkOf(weapon.id)
@@ -149,10 +177,98 @@ class GameStorage(context: Context) {
         val updated = current.copy(
             coins = current.coins - GACHA_COST,
             ownedWeaponIds = newOwned,
-            equippedWeaponId = newEquipped
+            equippedWeaponId = newEquipped,
+            weaponDuplicates = newDupMap
         )
         saveStats(updated)
         return Pair(updated, weapon)
+    }
+
+    fun pullGachaTen(): Pair<PlayerStats, List<Weapon>>? {
+        val current = loadStats()
+        if (current.coins < GACHA_10_COST) return null
+
+        val results = mutableListOf<Weapon>()
+        repeat(9) { results.add(rollWeaponGacha()) }
+        results.add(rollGuaranteedSrOrHigherWeapon())
+
+        val newOwned = current.ownedWeaponIds.toMutableSet()
+        val newDupMap = current.weaponDuplicates.toMutableMap()
+        var bestWeaponId = current.equippedWeaponId
+        var bestTotalAtk = current.equippedWeapon.atkBonus + current.equippedWeaponUpgrade
+
+        results.forEach { w ->
+            if (newOwned.contains(w.id)) {
+                newDupMap[w.id] = (newDupMap[w.id] ?: 0) + 1
+            } else {
+                newOwned.add(w.id)
+            }
+            val wTotal = w.atkBonus + current.weaponUpgradeAtkOf(w.id)
+            if (wTotal > bestTotalAtk) {
+                bestTotalAtk = wTotal
+                bestWeaponId = w.id
+            }
+        }
+
+        val updated = current.copy(
+            coins = current.coins - GACHA_10_COST,
+            ownedWeaponIds = newOwned,
+            equippedWeaponId = bestWeaponId,
+            weaponDuplicates = newDupMap
+        )
+        saveStats(updated)
+        return Pair(updated, results)
+    }
+
+    fun upgradeWeaponWithDuplicate(weaponId: String): Pair<PlayerStats, String>? {
+        val current = loadStats()
+        val weapon = MasterData.weapons.find { it.id == weaponId } ?: return null
+        val dupCount = current.weaponDuplicateCountOf(weaponId)
+        val currentLv = current.weaponUpgradeLevelOf(weaponId)
+        if (dupCount <= 0 || currentLv >= MAX_WEAPON_UPGRADE_LEVEL) return null
+
+        val newDupMap = current.weaponDuplicates.toMutableMap()
+        newDupMap[weaponId] = (dupCount - 1).coerceAtLeast(0)
+
+        val rate = weaponUpgradeSuccessRate(weapon.rarity, currentLv)
+        val success = Random.nextInt(100) < rate
+        val result = if (success) {
+            val newLv = currentLv + 1
+            val newUpgrades = current.weaponUpgrades.toMutableMap()
+            newUpgrades[weaponId] = newLv
+            current.copy(weaponUpgrades = newUpgrades, weaponDuplicates = newDupMap) to
+                "🔨 同じ武器で ${weapon.name} の強化に成功！ +$newLv/$MAX_WEAPON_UPGRADE_LEVEL（ATK +${newLv * WEAPON_UPGRADE_ATK_PER_LEVEL} / 成功率${rate}%）"
+        } else {
+            current.copy(weaponDuplicates = newDupMap) to
+                "💥 同じ武器での ${weapon.name} の強化に失敗…（+$currentLv のまま / 成功率${rate}%）"
+        }
+
+        saveStats(result.first)
+        return result
+    }
+
+    // 動画広告視聴による1回限りの無料再抽選（コイン・余剰武器を消費しない）
+    fun retryWeaponUpgradeFree(weaponId: String): Pair<PlayerStats, String>? {
+        val current = loadStats()
+        val weapon = MasterData.weapons.find { it.id == weaponId } ?: return null
+        val currentLv = current.weaponUpgradeLevelOf(weaponId)
+        if (currentLv >= MAX_WEAPON_UPGRADE_LEVEL) return null
+
+        val rate = weaponUpgradeSuccessRate(weapon.rarity, currentLv)
+        val success = Random.nextInt(100) < rate
+        val result = if (success) {
+            val newLv = currentLv + 1
+            val newUpgrades = current.weaponUpgrades.toMutableMap()
+            newUpgrades[weaponId] = newLv
+            current.copy(weaponUpgrades = newUpgrades) to
+                "🎬 広告リトライ成功！ ${weapon.name} が +$newLv/$MAX_WEAPON_UPGRADE_LEVEL に強化！（ATK +${newLv * WEAPON_UPGRADE_ATK_PER_LEVEL} / 成功率${rate}%）"
+        } else {
+            current to
+                "🎬 広告リトライ失敗… ${weapon.name} は +$currentLv のまま（成功率${rate}%）"
+        }
+
+        saveStats(result.first)
+        return result
     }
 
     fun equipWeapon(weaponId: String): PlayerStats {
@@ -290,7 +406,24 @@ class GameStorage(context: Context) {
         return Triple(updated, gainedCoins, gainedXp)
     }
 
-    fun getLastSavedLocation(): LatLng? {
+    fun recordSecretBossDefeat(): Pair<PlayerStats, Int> {
+        val current = loadStats()
+        val isBoosted = current.xpBoostBattlesLeft > 0
+        val coinMult = (1.0 + (current.companionCoinPercent / 100.0)) * (if (isBoosted) 2.0 else 1.0)
+        val gainedCoins = (SECRET_BOSS_MONSTER.rewardCoins * coinMult).roundToInt()
+        val nextBoostLeft = if (isBoosted) current.xpBoostBattlesLeft - 1 else 0
+        val nextIntimacy = withAddedIntimacy(current.companionIntimacy, current.companionMonsterId, 15)
+        val updated = current.copy(
+            coins = current.coins + gainedCoins,
+            xpBoostBattlesLeft = nextBoostLeft,
+            companionIntimacy = nextIntimacy,
+            defeatedSecretBoss = true
+        )
+        saveStats(updated)
+        return Pair(updated, gainedCoins)
+    }
+
+        fun getLastSavedLocation(): LatLng? {
         if (!prefs.contains("last_lat")) return null
         val lat = prefs.getFloat("last_lat", 0f).toDouble()
         val lon = prefs.getFloat("last_lon", 0f).toDouble()
@@ -320,6 +453,50 @@ class GameStorage(context: Context) {
             .apply()
     }
 
+
+
+    // --- お供対戦アリーナ ---
+    fun recordArenaWin(): Pair<PlayerStats, Int> {
+        val current = loadStats()
+        val nextStreak = current.arenaWinStreak + 1
+        val nextBest = maxOf(current.arenaBestWinStreak, nextStreak)
+        val rewardCoins = 30 + (nextStreak * 10).coerceAtMost(200)
+        val updated = current.copy(
+            coins = current.coins + rewardCoins,
+            arenaWinStreak = nextStreak,
+            arenaBestWinStreak = nextBest
+        )
+        saveStats(updated)
+        return Pair(updated, rewardCoins)
+    }
+
+    fun recordArenaLose(): Pair<PlayerStats, Int> {
+        val current = loadStats()
+        val lostStreak = current.arenaWinStreak
+        val updated = current.copy(arenaWinStreak = 0)
+        saveStats(updated)
+        return Pair(updated, lostStreak)
+    }
+
+    fun restoreArenaWinStreak(previousStreak: Int): PlayerStats {
+        val current = loadStats()
+        val restored = previousStreak.coerceAtLeast(0)
+        val updated = current.copy(
+            arenaWinStreak = restored,
+            arenaBestWinStreak = maxOf(current.arenaBestWinStreak, restored)
+        )
+        saveStats(updated)
+        return updated
+    }
+
+    // --- 課金パス（広告スキップ＆お散歩快適パス） ---
+    // ※ 正式リリース時は Google Play Billing の購入完了コールバックから true をセット
+    fun setAdSkipPass(enabled: Boolean): PlayerStats {
+        val current = loadStats()
+        val updated = current.copy(hasAdSkipPass = enabled)
+        saveStats(updated)
+        return updated
+    }
 
     // --- デバッグモード専用メソッド ---
     fun debugSetLevel(targetLevel: Int): PlayerStats {
@@ -412,12 +589,19 @@ class GameStorage(context: Context) {
             .putInt("xp_boost_battles_left", stats.xpBoostBattlesLeft)
             .putBoolean("skip_caught_battle", stats.skipCaughtBattle)
             .putString("companion_monster_id", stats.companionMonsterId)
+            .putInt("arena_win_streak", stats.arenaWinStreak)
+            .putInt("arena_best_win_streak", stats.arenaBestWinStreak)
+            .putBoolean("defeated_secret_boss", stats.defeatedSecretBoss)
+            .putBoolean("has_ad_skip_pass", stats.hasAdSkipPass)
 
         stats.weaponUpgrades.forEach { (wId, lv) ->
             editor.putInt("upgrade_lv_$wId", lv.coerceIn(0, MAX_WEAPON_UPGRADE_LEVEL))
         }
         stats.companionIntimacy.forEach { (mId, value) ->
             editor.putInt("intimacy_$mId", value.coerceIn(0, MAX_INTIMACY))
+        }
+        stats.weaponDuplicates.forEach { (wId, count) ->
+            editor.putInt("dup_$wId", count.coerceAtLeast(0))
         }
         editor.apply()
     }

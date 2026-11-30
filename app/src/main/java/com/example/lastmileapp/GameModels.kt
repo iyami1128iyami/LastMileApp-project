@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 
 const val DEBUG_MODE_ENABLED = true // 正式リリース時に false に変更
 const val GACHA_COST = 100
+const val GACHA_10_COST = GACHA_COST * 10
 const val MAX_INTIMACY = 100
 const val MAX_WEAPON_UPGRADE_LEVEL = 20
 const val WEAPON_UPGRADE_ATK_PER_LEVEL = 5
@@ -97,7 +98,12 @@ data class PlayerStats(
     val xpBoostBattlesLeft: Int,
     val skipCaughtBattle: Boolean,
     val companionMonsterId: String?,
-    val companionIntimacy: Map<String, Int> = emptyMap()
+    val companionIntimacy: Map<String, Int> = emptyMap(),
+    val weaponDuplicates: Map<String, Int> = emptyMap(),
+    val arenaWinStreak: Int = 0,
+    val arenaBestWinStreak: Int = 0,
+    val defeatedSecretBoss: Boolean = false,
+    val hasAdSkipPass: Boolean = false
 ) {
     private val levelInfo: Triple<Int, Int, Int>
         get() {
@@ -130,11 +136,29 @@ data class PlayerStats(
     val baseAtk: Int get() = 12 + (level - 1) * 4
     fun weaponUpgradeLevelOf(weaponId: String): Int = (weaponUpgrades[weaponId] ?: 0).coerceIn(0, MAX_WEAPON_UPGRADE_LEVEL)
     fun weaponUpgradeAtkOf(weaponId: String): Int = weaponUpgradeLevelOf(weaponId) * WEAPON_UPGRADE_ATK_PER_LEVEL
+    fun weaponDuplicateCountOf(weaponId: String): Int = (weaponDuplicates[weaponId] ?: 0).coerceAtLeast(0)
 
     val equippedWeapon: Weapon get() = MasterData.weapons.find { it.id == equippedWeaponId } ?: MasterData.defaultWeapon
     val equippedWeaponUpgradeLevel: Int get() = weaponUpgradeLevelOf(equippedWeaponId)
     val equippedWeaponUpgrade: Int get() = equippedWeaponUpgradeLevel * WEAPON_UPGRADE_ATK_PER_LEVEL
     val totalAtk: Int get() = baseAtk + equippedWeapon.atkBonus + equippedWeaponUpgrade + companionAtkBonus
+    val arenaBasePower: Int get() {
+        val comp = companionMonster ?: return 0
+        return calcArenaBasePower(
+            companionRarity = comp.rarity,
+            trainerLevel = level,
+            intimacy = currentCompanionIntimacy,
+            weaponRarity = equippedWeapon.rarity,
+            weaponUpgradeLevel = equippedWeaponUpgradeLevel
+        )
+    }
+    val dexCompletionPercent: Int get() {
+        val total = MasterData.brainrots.size
+        if (total <= 0) return 0
+        return ((caughtMonsterIds.size * 100.0) / total).toInt().coerceIn(0, 100)
+    }
+    val isDexComplete: Boolean get() = MasterData.brainrots.isNotEmpty() && caughtMonsterIds.size >= MasterData.brainrots.size
+    val dexTitle: String get() = dexTitleFor(caughtMonsterIds.size, MasterData.brainrots.size, defeatedSecretBoss)
 }
 
 // --- ユーティリティ ---
@@ -185,6 +209,7 @@ fun companionSkillDesc(m: BrainrotMonster, intimacy: Int = MAX_INTIMACY): String
 }
 
 fun rarityColorInt(rarity: String): Int = when (rarity) {
+    "EX"  -> android.graphics.Color.parseColor("#EC4899")
     "SSR" -> android.graphics.Color.parseColor("#F59E0B")
     "SR"  -> android.graphics.Color.parseColor("#A855F7")
     "R"   -> android.graphics.Color.parseColor("#3B82F6")
@@ -192,24 +217,25 @@ fun rarityColorInt(rarity: String): Int = when (rarity) {
 }
 
 fun rarityColorCompose(rarity: String): Color = when (rarity) {
+    "EX"  -> Color(0xFFDB2777)
     "SSR" -> Color(0xFFD97706)
     "SR"  -> Color(0xFF9333EA)
     "R"   -> Color(0xFF2563EB)
     else  -> Color(0xFF059669)
 }
 
-// 武器強化成功率（Lv.0->1は100%、レベルが上がるほど低下、レアリティが高いほど低確率、最低5%）
-// SSRは Lv.10->11 で 5%、以降ずっと 5%
+// 武器強化成功率（Lv.0->1は100%、レベルが上がるほど低下、レアリティが高いほど低確率、最低3%）
+// SSRは Lv.9->10 以降ずっと 3%
 fun weaponUpgradeSuccessRate(rarity: String, currentLevel: Int): Int {
     if (currentLevel <= 0) return 100
     if (currentLevel >= MAX_WEAPON_UPGRADE_LEVEL) return 0
     val dropPerLevel = when (rarity) {
-        "SSR" -> 9.5
-        "SR"  -> 7.0
-        "R"   -> 5.5
-        else  -> 4.5
+        "SSR" -> 12.0
+        "SR"  -> 9.0
+        "R"   -> 7.0
+        else  -> 5.5
     }
-    return (100.0 - currentLevel * dropPerLevel).roundToInt().coerceAtLeast(5)
+    return (100.0 - currentLevel * dropPerLevel).roundToInt().coerceAtLeast(3)
 }
 
 // 指定レベルに到達するために必要な累計XPを計算（デバッグモード用）
@@ -221,3 +247,108 @@ fun xpForLevel(targetLevel: Int): Int {
     }
     return total
 }
+
+// --- お供対戦アリーナ（ステップ1: オフラインNPC対戦） ---
+data class ArenaRival(
+    val name: String,
+    val trainerLevel: Int,
+    val companion: BrainrotMonster,
+    val intimacy: Int,
+    val weapon: Weapon,
+    val weaponUpgradeLevel: Int
+) {
+    val basePower: Int
+        get() = calcArenaBasePower(
+            companionRarity = companion.rarity,
+            trainerLevel = trainerLevel,
+            intimacy = intimacy,
+            weaponRarity = weapon.rarity,
+            weaponUpgradeLevel = weaponUpgradeLevel
+        )
+}
+
+fun calcArenaBasePower(
+    companionRarity: String,
+    trainerLevel: Int,
+    intimacy: Int,
+    weaponRarity: String,
+    weaponUpgradeLevel: Int
+): Int {
+    val compRankScore = when (companionRarity) {
+        "SSR" -> 400
+        "SR"  -> 280
+        "R"   -> 180
+        else  -> 100
+    }
+    val weaponRankScore = when (weaponRarity) {
+        "SSR" -> 320
+        "SR"  -> 200
+        "R"   -> 110
+        else  -> 50
+    }
+    return compRankScore + (trainerLevel * 10) + (intimacy * 3) + weaponRankScore + (weaponUpgradeLevel * 15)
+}
+
+fun generateArenaRival(winStreak: Int): ArenaRival {
+    val titles = listOf(
+        "散歩マスター", "深夜のランナー", "カフェ常連", "チャリ暴走族",
+        "都市伝説ハンター", "ガチャ廃人", "シックスセブン信者", "ジャングル探検家"
+    )
+    val allowedRarities = when {
+        winStreak < 2 -> listOf("N", "R")
+        winStreak < 5 -> listOf("R", "SR")
+        winStreak < 9 -> listOf("SR", "SSR")
+        else -> listOf("SSR")
+    }
+    val compPool = MasterData.brainrots.filter { it.rarity in allowedRarities }.ifEmpty { MasterData.brainrots }
+    val weaponPool = MasterData.weapons.filter { it.rarity in allowedRarities }.ifEmpty { MasterData.weapons }
+
+    val trainerLv = (1 + winStreak * 2 + (-1..2).random()).coerceIn(1, 50)
+    val intimacy = (15 + winStreak * 10 + (-10..10).random()).coerceIn(0, MAX_INTIMACY)
+    val weaponLv = (winStreak + (-1..2).random()).coerceIn(0, MAX_WEAPON_UPGRADE_LEVEL)
+
+    return ArenaRival(
+        name = "${titles.random()} Lv.$trainerLv",
+        trainerLevel = trainerLv,
+        companion = compPool.random(),
+        intimacy = intimacy,
+        weapon = weaponPool.random(),
+        weaponUpgradeLevel = weaponLv
+    )
+}
+
+// 図鑑達成率＆隠しボス撃破に応じた称号（将来図鑑が増えても％で自動判定）
+fun dexTitleFor(caughtCount: Int, totalCount: Int, defeatedSecretBoss: Boolean = false): String {
+    if (defeatedSecretBoss) return "🌌 ブレインウォークの覇者"
+    if (totalCount <= 0) return "🚶 散歩ビギナー"
+    if (caughtCount >= totalCount) return "✨ シックスセブン伝説"
+    val pct = (caughtCount * 100.0) / totalCount
+    return when {
+        pct >= 90.0 -> "👑 ブレインロット賢者"
+        pct >= 75.0 -> "⚡ 脳溶けマスター"
+        pct >= 50.0 -> "🔥 ミームハンター"
+        pct >= 25.0 -> "🧭 ブレイン探検家"
+        pct >= 10.0 -> "👀 街角ウォッチャー"
+        else        -> "🚶 散歩ビギナー"
+    }
+}
+
+// 図鑑コンプリートで出現するオリジナル隠しボス
+val SECRET_BOSS_MONSTER = BrainrotMonster(
+    id = "boss_omega_brainwalker",
+    no = 999,
+    name = "オメガ・ブレインウォーカー",
+    englishName = "Omega Brainwalker",
+    habitat = "異次元",
+    motif = "ラストワンマイルの終着点",
+    spawnPlace = "図鑑コンプリート時のみ出現",
+    description = "すべてのブレインロットを極めた者の前にだけ現れる、都市と電脳の狭間から生まれた究極のオリジナル・ブレインロット。圧倒的な体力と攻撃力を誇る。",
+    emoji = "🌌",
+    rarity = "EX",
+    maxHp = 3500,
+    atk = 110,
+    rewardCoins = 1000,
+    rewardXp = 0,
+    skillType = "ATK",
+    skillName = "次元の終着点"
+)

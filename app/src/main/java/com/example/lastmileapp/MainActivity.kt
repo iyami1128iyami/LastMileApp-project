@@ -2,7 +2,9 @@ package com.example.lastmileapp
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import com.google.android.gms.ads.MobileAds
 import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -31,12 +33,20 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import android.os.Looper
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
@@ -57,11 +67,30 @@ class MainActivity : ComponentActivity() {
         MasterData.init(applicationContext)
         // Google Maps SDK 初期化（カスタムマーカーアイコン用）
         MapsInitializer.initialize(applicationContext)
+        // Google Mobile Ads (AdMob) 初期化＆リワード広告プリロード
+        MobileAds.initialize(applicationContext) {
+            RewardedAdManager.loadAd(applicationContext)
+        }
         setContent {
             MaterialTheme {
                 LastMileAppScreen()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        BgmManager.resume(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        BgmManager.pause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        BgmManager.release()
     }
 }
 
@@ -77,6 +106,8 @@ fun LastMileAppScreen() {
     var showShopDialog by remember { mutableStateOf(false) }
     var showDexDialog by remember { mutableStateOf(false) }
     var showDebugDialog by remember { mutableStateOf(false) }
+    var showArenaDialog by remember { mutableStateOf(false) }
+    var bgmEnabled by remember { mutableStateOf(BgmManager.isEnabled(context)) }
     var activeBattle by remember { mutableStateOf<FieldSpawn?>(null) }
 
     var currentLocation by remember { mutableStateOf(LatLng(35.6812, 139.7671)) }
@@ -120,6 +151,23 @@ fun LastMileAppScreen() {
         }
     }
 
+    fun handleNewLocation(newPoint: LatLng) {
+        val lastPoint = gameStorage.getLastSavedLocation()
+        if (lastPoint == null) {
+            gameStorage.saveLastLocation(newPoint)
+        } else {
+            val moved = distanceBetween(lastPoint, newPoint)
+            if (moved >= 10f) {
+                if (moved <= 50000f) {
+                    playerStats = gameStorage.addDistance(moved)
+                }
+                // 10m以上移動したときだけ基準点を更新（10m未満の細切れ移動が切り捨てられるのを防ぐ）
+                gameStorage.saveLastLocation(newPoint)
+            }
+        }
+        currentLocation = newPoint
+    }
+
     LaunchedEffect(hasLocationPermission, hasActivityPermission) {
         val needed = mutableListOf<String>()
         if (!hasLocationPermission) {
@@ -137,18 +185,55 @@ fun LastMileAppScreen() {
         if (hasLocationPermission) {
             fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
                 if (loc != null) {
-                    val newPoint = LatLng(loc.latitude, loc.longitude)
-                    val lastPoint = gameStorage.getLastSavedLocation()
-                    if (lastPoint != null) {
-                        val moved = distanceBetween(lastPoint, newPoint)
-                        if (moved in 10f..5000f) {
-                            playerStats = gameStorage.addDistance(moved)
-                        }
-                    }
-                    gameStorage.saveLastLocation(newPoint)
-                    currentLocation = newPoint
+                    handleNewLocation(LatLng(loc.latitude, loc.longitude))
                 }
             }
+        }
+    }
+
+    // 外部マップアプリ等から戻ったときにも即座に現在地を取り直して移動距離をカウント
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, hasLocationPermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && hasLocationPermission) {
+                fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                    .addOnSuccessListener { loc ->
+                        if (loc != null) {
+                            handleNewLocation(LatLng(loc.latitude, loc.longitude))
+                        }
+                    }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // 移動に合わせて現在地をリアルタイム更新
+    DisposableEffect(hasLocationPermission) {
+        if (!hasLocationPermission) return@DisposableEffect onDispose {}
+
+        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000L)
+            .setMinUpdateIntervalMillis(3000L)
+            .setMinUpdateDistanceMeters(10f)
+            .build()
+
+        val locationCallback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                handleNewLocation(LatLng(loc.latitude, loc.longitude))
+            }
+        }
+
+        fusedLocationClient.requestLocationUpdates(
+            locationRequest,
+            locationCallback,
+            Looper.getMainLooper()
+        )
+
+        onDispose {
+            fusedLocationClient.removeLocationUpdates(locationCallback)
         }
     }
 
@@ -201,6 +286,7 @@ fun LastMileAppScreen() {
 
     val activeBuffs = remember(playerStats) {
         val list = mutableListOf<String>()
+        if (playerStats.hasAdSkipPass) list.add("👑快適パス(広告スキップ/XP+20%/探索30分)")
         playerStats.companionMonster?.let { c ->
             val intimacy = playerStats.currentCompanionIntimacy
             list.add("⭐お供:${c.emoji}❤️$intimacy/$MAX_INTIMACY ${companionSkillDesc(c, intimacy)}")
@@ -269,9 +355,9 @@ fun LastMileAppScreen() {
                             )
                         }
                         Text(
-                            text = "移動: ${(playerStats.totalDistanceMeters / 1000f).let { "%.2f".format(it) }}km / ${playerStats.totalSteps}歩  図鑑:${playerStats.caughtMonsterIds.size}/${MasterData.brainrots.size}",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            text = "${playerStats.dexTitle}｜移動:${(playerStats.totalDistanceMeters / 1000f).let { "%.2f".format(it) }}km / ${playerStats.totalSteps}歩｜図鑑:${playerStats.caughtMonsterIds.size}/${MasterData.brainrots.size}(${playerStats.dexCompletionPercent}%)",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         LinearProgressIndicator(
@@ -297,81 +383,111 @@ fun LastMileAppScreen() {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Button(
                         onClick = { showGachaDialog = true },
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
                     ) {
-                        Text("⚔️ガチャ", fontSize = 11.sp)
+                        Text("⚔️ガチャ", fontSize = 10.sp)
                     }
                     Button(
                         onClick = { showShopDialog = true },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
                     ) {
-                        Text("🛒ショップ", fontSize = 11.sp)
+                        Text("🛒店", fontSize = 10.sp)
                     }
                     Button(
                         onClick = { showDexDialog = true },
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
                     ) {
-                        Text("📖図鑑", fontSize = 11.sp)
+                        Text("📖図鑑", fontSize = 10.sp)
+                    }
+                    Button(
+                        onClick = { showArenaDialog = true },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                        contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
+                    ) {
+                        Text("🏆対戦", fontSize = 10.sp)
                     }
                     OutlinedButton(
                         onClick = {
-                            val usedRadar = playerStats.nextUncaughtRadar
-                            val usedIncense = playerStats.nextRareIncense
-                            val usedHabitat = playerStats.nextHabitatFilter
-                            val hasExploreItem = usedRadar || usedIncense || usedHabitat != null
+                            fun executeExplore(targetLoc: LatLng) {
+                                val usedRadar = playerStats.nextUncaughtRadar
+                                val usedIncense = playerStats.nextRareIncense
+                                val usedHabitat = playerStats.nextHabitatFilter
+                                val hasExploreItem = usedRadar || usedIncense || usedHabitat != null
 
-                            val cooldownMs = 60 * 60 * 1000L // 1時間
-                            val moveUnlockMeters = 100f      // 100m移動で解除
-                            val lastExplore = gameStorage.getLastExploreRecord()
+                                val cooldownMs = if (playerStats.hasAdSkipPass) 30 * 60 * 1000L else 60 * 60 * 1000L // 通常1時間 / パス30分
+                                val moveUnlockMeters = 100f      // 100m移動で解除
+                                val lastExplore = gameStorage.getLastExploreRecord()
 
-                            if (!hasExploreItem && lastExplore != null) {
-                                val (lastLoc, lastTime) = lastExplore
-                                val distFromLast = distanceBetween(lastLoc, currentLocation)
-                                val elapsed = System.currentTimeMillis() - lastTime
-                                if (distFromLast < moveUnlockMeters && elapsed < cooldownMs) {
-                                    val remainSec = ((cooldownMs - elapsed) / 1000L).coerceAtLeast(1L)
-                                    val remainMin = remainSec / 60L
-                                    val remainS = remainSec % 60L
-                                    val timeLabel = if (remainMin > 0) "${remainMin}分${remainS}秒" else "${remainS}秒"
-                                    val needMeters = (moveUnlockMeters - distFromLast).roundToInt().coerceAtLeast(1)
-                                    statusText = "⏳ 同じ場所ではあと${timeLabel}後に探索可能（あと約${needMeters}m移動で即解除！）"
-                                    return@OutlinedButton
+                                if (!hasExploreItem && lastExplore != null) {
+                                    val (lastLoc, lastTime) = lastExplore
+                                    val distFromLast = distanceBetween(lastLoc, targetLoc)
+                                    val elapsed = System.currentTimeMillis() - lastTime
+                                    if (distFromLast < moveUnlockMeters && elapsed < cooldownMs) {
+                                        val remainSec = ((cooldownMs - elapsed) / 1000L).coerceAtLeast(1L)
+                                        val remainMin = remainSec / 60L
+                                        val remainS = remainSec % 60L
+                                        val timeLabel = if (remainMin > 0) "${remainMin}分${remainS}秒" else "${remainS}秒"
+                                        val needMeters = (moveUnlockMeters - distFromLast).roundToInt().coerceAtLeast(1)
+                                        statusText = "⏳ 同じ場所ではあと${timeLabel}後に探索可能（あと約${needMeters}m移動で即解除！）"
+                                        return
+                                    }
+                                }
+
+                                val newSpawns = spawnNearbyBrainrots(
+                                    center = targetLoc,
+                                    count = 6,
+                                    caughtIds = playerStats.caughtMonsterIds,
+                                    guaranteeUncaught = usedRadar,
+                                    guaranteeRare = usedIncense,
+                                    habitatFilter = usedHabitat
+                                )
+                                val newCoins = spawnNearbyCoins(targetLoc)
+                                fieldSpawns = newSpawns
+                                coinDrops = newCoins
+                                lastSpawnCenter = targetLoc
+                                gameStorage.saveExploreRecord(targetLoc)
+                                playerStats = gameStorage.consumeExplorationBuffs()
+
+                                val effectNotes = mutableListOf<String>()
+                                if (usedRadar) effectNotes.add("未取得レーダー発動")
+                                if (usedIncense) effectNotes.add("SR以上確定")
+                                if (usedHabitat != null) effectNotes.add("${usedHabitat}限定")
+                                val prefix = if (effectNotes.isNotEmpty()) "【${effectNotes.joinToString("・")}】" else ""
+
+                                statusText = if (newCoins.isNotEmpty()) {
+                                    "${prefix}探索完了！敵 ${newSpawns.size}体 と 🪙 ${newCoins.size}個 を発見！"
+                                } else {
+                                    "${prefix}探索完了！ブレインロット ${newSpawns.size}体 が出現！"
                                 }
                             }
 
-                            val newSpawns = spawnNearbyBrainrots(
-                                center = currentLocation,
-                                count = 6,
-                                caughtIds = playerStats.caughtMonsterIds,
-                                guaranteeUncaught = usedRadar,
-                                guaranteeRare = usedIncense,
-                                habitatFilter = usedHabitat
-                            )
-                            val newCoins = spawnNearbyCoins(currentLocation)
-                            fieldSpawns = newSpawns
-                            coinDrops = newCoins
-                            lastSpawnCenter = currentLocation
-                            gameStorage.saveExploreRecord(currentLocation)
-                            playerStats = gameStorage.consumeExplorationBuffs()
-
-                            val effectNotes = mutableListOf<String>()
-                            if (usedRadar) effectNotes.add("未取得レーダー発動")
-                            if (usedIncense) effectNotes.add("SR以上確定")
-                            if (usedHabitat != null) effectNotes.add("${usedHabitat}限定")
-                            val prefix = if (effectNotes.isNotEmpty()) "【${effectNotes.joinToString("・")}】" else ""
-
-                            statusText = if (newCoins.isNotEmpty()) {
-                                "${prefix}探索完了！敵 ${newSpawns.size}体 と 🪙 ${newCoins.size}個 を発見！"
+                            if (hasLocationPermission) {
+                                statusText = "📡 現在地を取得中..."
+                                fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                                    .addOnSuccessListener { loc ->
+                                        val targetLoc = if (loc != null) {
+                                            val newPoint = LatLng(loc.latitude, loc.longitude)
+                                            handleNewLocation(newPoint)
+                                            newPoint
+                                        } else {
+                                            currentLocation
+                                        }
+                                        executeExplore(targetLoc)
+                                    }
+                                    .addOnFailureListener {
+                                        executeExplore(currentLocation)
+                                    }
                             } else {
-                                "${prefix}探索完了！ブレインロット ${newSpawns.size}体 が出現！"
+                                executeExplore(currentLocation)
                             }
                         },
                         modifier = Modifier.weight(0.9f),
@@ -402,7 +518,30 @@ fun LastMileAppScreen() {
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    color = if (bgmEnabled) Color(0xFFDBEAFE) else Color(0xFFE5E7EB),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .border(
+                            1.dp,
+                            if (bgmEnabled) Color(0xFF2563EB) else Color.Gray,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable {
+                            bgmEnabled = BgmManager.toggle(context)
+                            statusText = if (bgmEnabled) "🔊 BGMをONにしました" else "🔇 BGMをOFFにしました"
+                        }
+                ) {
+                    Text(
+                        text = if (bgmEnabled) "🔊BGM" else "🔇BGM",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (bgmEnabled) Color(0xFF1D4ED8) else Color.DarkGray,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     color = if (playerStats.skipCaughtBattle) Color(0xFFDCFCE7) else Color(0xFFE5E7EB),
                     shape = RoundedCornerShape(12.dp),
@@ -480,7 +619,7 @@ fun LastMileAppScreen() {
                         Marker(
                             state = state,
                             title = "🚲 ${st.name}",
-                            snippet = "空き: ${st.bikesAvailable}台",
+                            snippet = "利用可能: ${st.bikesAvailable}台",
                             icon = runCatching {
                                 BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
                             }.getOrNull()
@@ -636,8 +775,49 @@ fun LastMileAppScreen() {
                     res.second
                 } else null
             },
+            onPullGacha10 = {
+                val res = gameStorage.pullGachaTen()
+                if (res != null) {
+                    playerStats = res.first
+                    res.second
+                } else null
+            },
             onEquipWeapon = { weaponId ->
                 playerStats = gameStorage.equipWeapon(weaponId)
+            },
+            onUpgradeWithDuplicate = { weaponId ->
+                val res = gameStorage.upgradeWeaponWithDuplicate(weaponId)
+                if (res != null) {
+                    playerStats = res.first
+                    statusText = res.second
+                    res.second
+                } else null
+            },
+            onAdRetryUpgrade = { weaponId, onResult ->
+                if (playerStats.hasAdSkipPass) {
+                    val res = gameStorage.retryWeaponUpgradeFree(weaponId)
+                    if (res != null) {
+                        playerStats = res.first
+                        statusText = res.second
+                        onResult(res.second)
+                    }
+                } else {
+                    RewardedAdManager.showAd(
+                        activity = context as? Activity,
+                        onRewardEarned = {
+                            val res = gameStorage.retryWeaponUpgradeFree(weaponId)
+                            if (res != null) {
+                                playerStats = res.first
+                                statusText = res.second
+                                onResult(res.second)
+                            }
+                        },
+                        onUnavailable = { errMsg ->
+                            statusText = errMsg
+                            onResult(errMsg)
+                        }
+                    )
+                }
             },
             onDismiss = { showGachaDialog = false }
         )
@@ -654,6 +834,36 @@ fun LastMileAppScreen() {
                     res.second
                 } else null
             },
+            onAdRetryUpgrade = { weaponId, onResult ->
+                if (playerStats.hasAdSkipPass) {
+                    val res = gameStorage.retryWeaponUpgradeFree(weaponId)
+                    if (res != null) {
+                        playerStats = res.first
+                        statusText = res.second
+                        onResult(res.second)
+                    }
+                } else {
+                    RewardedAdManager.showAd(
+                        activity = context as? Activity,
+                        onRewardEarned = {
+                            val res = gameStorage.retryWeaponUpgradeFree(weaponId)
+                            if (res != null) {
+                                playerStats = res.first
+                                statusText = res.second
+                                onResult(res.second)
+                            }
+                        },
+                        onUnavailable = { errMsg ->
+                            statusText = errMsg
+                            onResult(errMsg)
+                        }
+                    )
+                }
+            },
+            onPurchaseAdSkipPass = {
+                playerStats = gameStorage.setAdSkipPass(true)
+                statusText = "👑 広告スキップ＆快適パスを有効化しました！"
+            },
             onDismiss = { showShopDialog = false }
         )
     }
@@ -663,6 +873,7 @@ fun LastMileAppScreen() {
             caughtIds = playerStats.caughtMonsterIds,
             companionId = playerStats.companionMonsterId,
             intimacyMap = playerStats.companionIntimacy,
+            defeatedSecretBoss = playerStats.defeatedSecretBoss,
             onSetCompanion = { mId ->
                 playerStats = gameStorage.setCompanion(mId)
                 val comp = playerStats.companionMonster
@@ -673,7 +884,56 @@ fun LastMileAppScreen() {
                     "お供を外しました"
                 }
             },
+            onChallengeSecretBoss = {
+                activeBattle = FieldSpawn(
+                    spawnId = "secret_boss_encounter",
+                    monster = SECRET_BOSS_MONSTER,
+                    location = currentLocation
+                )
+            },
             onDismiss = { showDexDialog = false }
+        )
+    }
+
+    if (showArenaDialog) {
+        ArenaBattleDialog(
+            stats = playerStats,
+            onWin = {
+                val (updated, rewardCoins) = gameStorage.recordArenaWin()
+                playerStats = updated
+                statusText = "🏆 アリーナ勝利！${updated.arenaWinStreak}連勝 (+${rewardCoins}🪙)"
+                rewardCoins
+            },
+            onLose = {
+                val (updated, lostStreak) = gameStorage.recordArenaLose()
+                playerStats = updated
+                statusText = "💥 アリーナ敗北…（連勝リセット）"
+                lostStreak
+            },
+            onAdRestoreStreak = { lostStreak, onResult ->
+                if (playerStats.hasAdSkipPass) {
+                    playerStats = gameStorage.restoreArenaWinStreak(lostStreak)
+                    val msg = "👑 パス特典で連勝カウント（${lostStreak}連勝）を即復活しました！"
+                    statusText = msg
+                    onResult(true, msg)
+                } else {
+                    RewardedAdManager.showAd(
+                        activity = context as? Activity,
+                        onRewardEarned = {
+                            playerStats = gameStorage.restoreArenaWinStreak(lostStreak)
+                            val msg = "🎬 連勝カウント（${lostStreak}連勝）を復活しました！"
+                            statusText = msg
+                            onResult(true, msg)
+                        },
+                        onUnavailable = { errMsg ->
+                            statusText = errMsg
+                            onResult(false, errMsg)
+                        }
+                    )
+                }
+            },
+            onOpenDex = { showDexDialog = true },
+            onDismiss = { showArenaDialog = false }
         )
     }
 
@@ -691,6 +951,7 @@ fun LastMileAppScreen() {
             },
             onUnlockAllDex = { playerStats = gameStorage.debugUnlockAllDex() },
             onUnlockAllWeapons = { playerStats = gameStorage.debugUnlockAllWeapons() },
+            onToggleAdSkipPass = { playerStats = gameStorage.setAdSkipPass(!playerStats.hasAdSkipPass) },
             onResetAllData = {
                 playerStats = gameStorage.debugResetAllData()
                 statusText = "🛠️ セーブデータを初期化しました"
@@ -706,12 +967,21 @@ fun LastMileAppScreen() {
             onConsumeItem = { itemType ->
                 playerStats = gameStorage.consumeBattleItem(itemType)
             },
-            onWin = {
-                val (updated, gainedCoins, _) = gameStorage.recordMonsterCatch(spawn.monster)
-                playerStats = updated
-                fieldSpawns = fieldSpawns.filter { it.spawnId != spawn.spawnId }
-                statusText = "${spawn.monster.name} をゲット！(+${gainedCoins}🪙)"
+            onWin = { openDex ->
+                if (spawn.monster.id == SECRET_BOSS_MONSTER.id) {
+                    val (updated, gainedCoins) = gameStorage.recordSecretBossDefeat()
+                    playerStats = updated
+                    statusText = "🌌 隠しボス撃破！称号「${updated.dexTitle}」獲得！(+${gainedCoins}🪙)"
+                } else {
+                    val (updated, gainedCoins, _) = gameStorage.recordMonsterCatch(spawn.monster)
+                    playerStats = updated
+                    fieldSpawns = fieldSpawns.filter { it.spawnId != spawn.spawnId }
+                    statusText = "${spawn.monster.name} をゲット！(+${gainedCoins}🪙)"
+                }
                 activeBattle = null
+                if (openDex) {
+                    showDexDialog = true
+                }
             },
             onEscapeOrLose = {
                 activeBattle = null
