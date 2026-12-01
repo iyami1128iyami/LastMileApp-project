@@ -8,8 +8,11 @@ const val DEBUG_MODE_ENABLED = true // 正式リリース時に false に変更
 const val GACHA_COST = 100
 const val GACHA_10_COST = GACHA_COST * 10
 const val MAX_INTIMACY = 100
+const val INTIMACY_POINTS_PER_LEVEL = 100
 const val MAX_WEAPON_UPGRADE_LEVEL = 20
 const val WEAPON_UPGRADE_ATK_PER_LEVEL = 5
+const val SUGOROKU_STEPS_PER_DICE = 500
+const val SUGOROKU_GOAL_POS = 20
 
 // --- 交通データモデル ---
 data class BikeStation(
@@ -26,6 +29,13 @@ data class TransportOption(
     val subtitle: String,
     val estimate: String,
     val actionUrl: String
+)
+
+data class SavedRoute(
+    val slot: Int,      // 0, 1, 2 (最大3件)
+    val name: String,   // 例: 通勤、通学、自宅
+    val lat: Double,
+    val lon: Double
 )
 
 // --- RPGゲームデータモデル ---
@@ -55,7 +65,10 @@ data class BrainrotMonster(
     val rewardXp: Int,
     val skillType: String,     // "ATK", "HP", "COIN", "XP", "REGEN"
     val skillName: String,
-    val image: String = ""     // 任意: assets/images/ 内のファイル名（空なら <id>.png 等を自動検索）
+    val image: String = "",    // 任意: assets/images/ 内のファイル名（空なら <id>.png 等を自動検索）
+    val isEx: Boolean = false,
+    val creatorName: String = "",
+    val implementedMonth: String = ""
 )
 
 data class FieldSpawn(
@@ -99,21 +112,25 @@ data class PlayerStats(
     val skipCaughtBattle: Boolean,
     val companionMonsterId: String?,
     val companionIntimacy: Map<String, Int> = emptyMap(),
+    val companionIntimacyPoints: Map<String, Int> = emptyMap(),
     val weaponDuplicates: Map<String, Int> = emptyMap(),
     val arenaWinStreak: Int = 0,
     val arenaBestWinStreak: Int = 0,
     val defeatedSecretBoss: Boolean = false,
-    val hasAdSkipPass: Boolean = false
+    val hasAdSkipPass: Boolean = false,
+    val sugorokuDice: Int = 1,
+    val sugorokuPos: Int = 0,
+    val sugorokuLaps: Int = 0
 ) {
     private val levelInfo: Triple<Int, Int, Int>
         get() {
             var lv = 1
             var remaining = xp.coerceAtLeast(0)
-            var required = 100
+            var required = 150
             while (remaining >= required) {
                 remaining -= required
                 lv++
-                required = 100 + (lv - 1) * 50
+                required = 150 + (lv - 1) * 100
             }
             return Triple(lv, remaining, required)
         }
@@ -123,9 +140,11 @@ data class PlayerStats(
     val levelProgress: Float get() = (currentLevelXp.toFloat() / nextLevelRequiredXp.toFloat()).coerceIn(0f, 1f)
 
     fun intimacyOf(monsterId: String): Int = (companionIntimacy[monsterId] ?: 0).coerceIn(0, MAX_INTIMACY)
+    fun intimacyPointsOf(monsterId: String): Int = (companionIntimacyPoints[monsterId] ?: 0).coerceIn(0, INTIMACY_POINTS_PER_LEVEL - 1)
     val currentCompanionIntimacy: Int get() = companionMonsterId?.let { intimacyOf(it) } ?: 0
+    val currentCompanionIntimacyPoints: Int get() = companionMonsterId?.let { intimacyPointsOf(it) } ?: 0
 
-    val companionMonster: BrainrotMonster? get() = MasterData.brainrots.find { it.id == companionMonsterId }
+    val companionMonster: BrainrotMonster? get() = (MasterData.brainrots + ALL_EX_MONSTERS).find { it.id == companionMonsterId }
     val companionHpBonus: Int get() = companionMonster?.let { if (it.skillType == "HP") companionSkillValue(it.rarity, "HP", currentCompanionIntimacy) else 0 } ?: 0
     val companionAtkBonus: Int get() = companionMonster?.let { if (it.skillType == "ATK") companionSkillValue(it.rarity, "ATK", currentCompanionIntimacy) else 0 } ?: 0
     val companionRegen: Int get() = companionMonster?.let { if (it.skillType == "REGEN") companionSkillValue(it.rarity, "REGEN", currentCompanionIntimacy) else 0 } ?: 0
@@ -152,13 +171,15 @@ data class PlayerStats(
             weaponUpgradeLevel = equippedWeaponUpgradeLevel
         )
     }
+    val normalCaughtCount: Int get() = MasterData.brainrots.count { caughtMonsterIds.contains(it.id) }
+    val exCaughtCount: Int get() = ALL_EX_MONSTERS.count { caughtMonsterIds.contains(it.id) }
     val dexCompletionPercent: Int get() {
         val total = MasterData.brainrots.size
         if (total <= 0) return 0
-        return ((caughtMonsterIds.size * 100.0) / total).toInt().coerceIn(0, 100)
+        return ((normalCaughtCount * 100.0) / total).toInt().coerceIn(0, 100)
     }
-    val isDexComplete: Boolean get() = MasterData.brainrots.isNotEmpty() && caughtMonsterIds.size >= MasterData.brainrots.size
-    val dexTitle: String get() = dexTitleFor(caughtMonsterIds.size, MasterData.brainrots.size, defeatedSecretBoss)
+    val isDexComplete: Boolean get() = MasterData.brainrots.isNotEmpty() && normalCaughtCount >= MasterData.brainrots.size
+    val dexTitle: String get() = dexTitleFor(normalCaughtCount, MasterData.brainrots.size, defeatedSecretBoss)
 }
 
 // --- ユーティリティ ---
@@ -167,24 +188,28 @@ fun companionSkillValue(rarity: String, skillType: String, intimacy: Int = MAX_I
     val maxVal = when (skillType) {
         "ATK" -> when (rarity) {
             "SSR" -> 45
+            "EX"  -> 40
             "SR"  -> 25
             "R"   -> 12
             else  -> 5
         }
         "HP" -> when (rarity) {
             "SSR" -> 120
+            "EX"  -> 105
             "SR"  -> 70
             "R"   -> 35
             else  -> 15
         }
         "COIN", "XP" -> when (rarity) {
             "SSR" -> 80
+            "EX"  -> 70
             "SR"  -> 50
             "R"   -> 30
             else  -> 15
         }
         "REGEN" -> when (rarity) {
             "SSR" -> 42
+            "EX"  -> 36
             "SR"  -> 24
             "R"   -> 12
             else  -> 5
@@ -243,7 +268,7 @@ fun xpForLevel(targetLevel: Int): Int {
     val clamped = targetLevel.coerceIn(1, 99)
     var total = 0
     for (lv in 1 until clamped) {
-        total += 100 + (lv - 1) * 50
+        total += 150 + (lv - 1) * 100
     }
     return total
 }
@@ -276,6 +301,7 @@ fun calcArenaBasePower(
 ): Int {
     val compRankScore = when (companionRarity) {
         "SSR" -> 400
+        "EX"  -> 360
         "SR"  -> 280
         "R"   -> 180
         else  -> 100
@@ -317,11 +343,19 @@ fun generateArenaRival(winStreak: Int): ArenaRival {
     )
 }
 
-// 図鑑達成率＆隠しボス撃破に応じた称号（将来図鑑が増えても％で自動判定）
+// 図鑑達成率・累計発見数・隠しボス撃破に応じた称号（将来の図鑑拡張にも対応）
 fun dexTitleFor(caughtCount: Int, totalCount: Int, defeatedSecretBoss: Boolean = false): String {
     if (defeatedSecretBoss) return "🌌 ブレインウォークの覇者"
     if (totalCount <= 0) return "🚶 散歩ビギナー"
-    if (caughtCount >= totalCount) return "✨ シックスセブン伝説"
+    if (caughtCount >= totalCount) {
+        return if (totalCount > 67) "👑 万象コンプリート" else "✨ シックスセブン伝説"
+    }
+    if (caughtCount >= 300) return "🪐 ミーム銀河の支配者"
+    if (caughtCount >= 200) return "👁️ ブレインロットの深淵"
+    if (caughtCount >= 150) return "🌀 混沌の収集家"
+    if (caughtCount >= 100) return "💯 センチュリー・ウォーカー"
+    if (caughtCount >= 67)  return "✨ シックスセブン伝説"
+
     val pct = (caughtCount * 100.0) / totalCount
     return when {
         pct >= 90.0 -> "👑 ブレインロット賢者"
@@ -351,4 +385,64 @@ val SECRET_BOSS_MONSTER = BrainrotMonster(
     rewardXp = 0,
     skillType = "ATK",
     skillName = "次元の終着点"
+)
+
+
+// --- ユーザー参加イベント EXキャラ＆お散歩すごろく ---
+val EX_EVENT_MONSTER = BrainrotMonster(
+    id = "ex_ramen_express",
+    no = 1,
+    name = "ラーメン・エクスプレス",
+    englishName = "Ramen Express",
+    habitat = "イベント",
+    motif = "終電 × 深夜ラーメン",
+    spawnPlace = "お散歩すごろく ゴール報酬",
+    description = "ユーザー参加型イベント第1弾のEXブレインロット。湯気を噴き上げながら終電後の線路を爆走する伝説の麺列車。",
+    emoji = "🍜",
+    rarity = "EX",
+    maxHp = 480,
+    atk = 38,
+    rewardCoins = 120,
+    rewardXp = 0,
+    skillType = "XP",
+    skillName = "深夜の特急チャージ",
+    isEx = true,
+    creatorName = "ユーザー考案イベント 第1弾",
+    implementedMonth = "2026年12月"
+)
+
+val ALL_EX_MONSTERS: List<BrainrotMonster> = listOf(
+    EX_EVENT_MONSTER
+)
+
+data class SugorokuTile(
+    val index: Int,
+    val emoji: String,
+    val label: String,
+    val type: String, // "START", "COIN", "XP", "POTION", "TABASCO", "STUN", "DICE", "FORWARD", "BACK", "GOAL"
+    val value: Int = 0
+)
+
+val SUGOROKU_BOARD: List<SugorokuTile> = listOf(
+    SugorokuTile(0,  "🏁", "スタート", "START", 0),
+    SugorokuTile(1,  "🪙", "+10",     "COIN", 10),
+    SugorokuTile(2,  "✨", "+20XP",   "XP", 20),
+    SugorokuTile(3,  "☕", "回復薬",   "POTION", 1),
+    SugorokuTile(4,  "🚀", "+2マス",  "FORWARD", 2),
+    SugorokuTile(5,  "🪙", "+20",     "COIN", 20),
+    SugorokuTile(6,  "🌶️", "タバスコ", "TABASCO", 1),
+    SugorokuTile(7,  "✨", "+30XP",   "XP", 30),
+    SugorokuTile(8,  "🎲", "サイコロ", "DICE", 1),
+    SugorokuTile(9,  "🪙", "+30",     "COIN", 30),
+    SugorokuTile(10, "⚡", "スタン",   "STUN", 1),
+    SugorokuTile(11, "✨", "+40XP",   "XP", 40),
+    SugorokuTile(12, "🌀", "-1マス",  "BACK", 1),
+    SugorokuTile(13, "🪙", "+40",     "COIN", 40),
+    SugorokuTile(14, "🚀", "+2マス",  "FORWARD", 2),
+    SugorokuTile(15, "☕", "回復薬",   "POTION", 1),
+    SugorokuTile(16, "✨", "+50XP",   "XP", 50),
+    SugorokuTile(17, "🎲", "サイコロ", "DICE", 1),
+    SugorokuTile(18, "🪙", "+50",     "COIN", 50),
+    SugorokuTile(19, "🌶️", "タバスコ", "TABASCO", 1),
+    SugorokuTile(20, "🌟", "GOAL!",   "GOAL", 0)
 )

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +24,55 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 
 @Composable
+private fun WeaponUpgradeEffectCard(
+    step: Int,
+    onSkip: () -> Unit
+) {
+    val frames = listOf("🔨", "⚡", "🔥", "✨", "🔨", "💥", "🔥", "🌟")
+    val icon = frames[step % frames.size]
+    val accent = when {
+        step >= 6 -> Color(0xFFD97706)
+        step >= 4 -> Color(0xFFEA580C)
+        else -> Color(0xFF2563EB)
+    }
+    val label = when {
+        step >= 6 -> "🔥 限界突破なるか…！？"
+        step >= 4 -> "⚡ 武器に力が宿っていく…"
+        else -> "🔨 武器を鍛錬中…"
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.14f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(2.dp, accent, RoundedCornerShape(12.dp))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(icon, fontSize = 34.sp)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = accent)
+            Spacer(modifier = Modifier.height(6.dp))
+            LinearProgressIndicator(
+                progress = { (step / 8f).coerceIn(0f, 1f) },
+                color = accent,
+                modifier = Modifier.fillMaxWidth().height(6.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            TextButton(
+                onClick = onSkip,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) {
+                Text("スキップ >>", fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
 fun ItemShopDialog(
     stats: PlayerStats,
     onBuyItem: (ShopItem) -> String?,
@@ -33,6 +83,33 @@ fun ItemShopDialog(
     var selectedCategory by remember { mutableStateOf("すべて") }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var failedRetryWeaponId by remember { mutableStateOf<String?>(null) }
+    var isUpgrading by remember { mutableStateOf(false) }
+    var upgradeStep by remember { mutableStateOf(0) }
+    var pendingUpgradeMsg by remember { mutableStateOf<String?>(null) }
+    var pendingRetryWeaponId by remember { mutableStateOf<String?>(null) }
+
+    fun finishShopUpgradeEffect() {
+        val msg = pendingUpgradeMsg
+        feedbackMessage = msg
+        failedRetryWeaponId = pendingRetryWeaponId
+        pendingUpgradeMsg = null
+        pendingRetryWeaponId = null
+        isUpgrading = false
+        if (msg != null) {
+            if (msg.contains("失敗")) SfxManager.playUpgradeFail() else SfxManager.playUpgradeSuccess()
+        }
+    }
+
+    LaunchedEffect(isUpgrading) {
+        if (isUpgrading && pendingUpgradeMsg != null) {
+            for (s in 1..8) {
+                upgradeStep = s
+                SfxManager.playUpgradeTick(s)
+                delay(95L)
+            }
+            if (isUpgrading) finishShopUpgradeEffect()
+        }
+    }
 
     val filteredItems = remember(selectedCategory) {
         if (selectedCategory == "すべて") MasterData.shopItems else MasterData.shopItems.filter { it.category == selectedCategory }
@@ -64,38 +141,68 @@ fun ItemShopDialog(
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                feedbackMessage?.let { msg ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Text(msg, fontSize = 11.sp, color = Color(0xFFB45309))
-                            failedRetryWeaponId?.let { wId ->
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Button(
-                                    onClick = {
-                                        onAdRetryUpgrade(wId) { resultMsg ->
-                                            feedbackMessage = resultMsg
-                                            if (resultMsg.startsWith("🎬 広告リトライ")) {
-                                                failedRetryWeaponId = null
+                if (isUpgrading) {
+                    WeaponUpgradeEffectCard(
+                        step = upgradeStep,
+                        onSkip = { finishShopUpgradeEffect() }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                } else {
+                    feedbackMessage?.let { msg ->
+                        val isFail = msg.contains("失敗")
+                        val isSuccess = msg.contains("成功")
+                        val cardBg = when {
+                            isSuccess -> Color(0xFFECFDF5)
+                            isFail -> Color(0xFFFEF2F2)
+                            else -> Color(0xFFFFF7ED)
+                        }
+                        val borderCol = when {
+                            isSuccess -> Color(0xFF10B981)
+                            isFail -> Color(0xFFEF4444)
+                            else -> Color(0xFFF59E0B)
+                        }
+                        val textCol = when {
+                            isSuccess -> Color(0xFF047857)
+                            isFail -> Color(0xFFB91C1C)
+                            else -> Color(0xFFB45309)
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = cardBg),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, borderCol, RoundedCornerShape(10.dp))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textCol)
+                                failedRetryWeaponId?.let { wId ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            onAdRetryUpgrade(wId) { resultMsg ->
+                                                if (resultMsg.startsWith("🎬 広告リトライ")) {
+                                                    pendingUpgradeMsg = resultMsg
+                                                    pendingRetryWeaponId = null
+                                                    isUpgrading = true
+                                                } else {
+                                                    feedbackMessage = resultMsg
+                                                }
                                             }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        if (stats.hasAdSkipPass) "👑 パス特典で1回だけ即・再抽選（広告スキップ）"
-                                        else "🎬 動画広告を見て1回だけ無料で再抽選",
-                                        fontSize = 11.sp
-                                    )
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            if (stats.hasAdSkipPass) "👑 パス特典で1回だけ即・再抽選（広告スキップ）"
+                                            else "🎬 動画広告を見て1回だけ無料で再抽選",
+                                            fontSize = 11.sp
+                                        )
+                                    }
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
                 }
 
                 // 課金パスバナー（広告スキップ＆お散歩快適パス）
@@ -207,14 +314,17 @@ fun ItemShopDialog(
                             Button(
                                 onClick = {
                                     val msg = onBuyItem(item)
-                                    feedbackMessage = msg
-                                    failedRetryWeaponId = if (item.id == "item_stone" && msg != null && msg.startsWith("💥")) {
-                                        stats.equippedWeaponId
-                                    } else {
-                                        null
+                                    if (item.id == "item_stone" && msg != null) {
+                                        pendingUpgradeMsg = msg
+                                        pendingRetryWeaponId = if (msg.startsWith("💥")) stats.equippedWeaponId else null
+                                        isUpgrading = true
+                                    } else if (msg != null) {
+                                        SfxManager.playCoin()
+                                        feedbackMessage = msg
+                                        failedRetryWeaponId = null
                                     }
                                 },
-                                enabled = canBuy,
+                                enabled = canBuy && !isUpgrading,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text("🪙${item.price}", fontSize = 11.sp)
@@ -241,8 +351,60 @@ fun WeaponGachaDialog(
     onDismiss: () -> Unit
 ) {
     var lastPulledList by remember { mutableStateOf<List<Weapon>>(emptyList()) }
+    var pendingPulledList by remember { mutableStateOf<List<Weapon>>(emptyList()) }
+    var isRolling by remember { mutableStateOf(false) }
+    var rollingStep by remember { mutableStateOf(0) }
     var upgradeFeedback by remember { mutableStateOf<String?>(null) }
     var failedRetryWeaponId by remember { mutableStateOf<String?>(null) }
+    var isUpgrading by remember { mutableStateOf(false) }
+    var upgradeStep by remember { mutableStateOf(0) }
+    var pendingUpgradeMsg by remember { mutableStateOf<String?>(null) }
+    var pendingRetryWeaponId by remember { mutableStateOf<String?>(null) }
+
+    fun finishGachaUpgradeEffect() {
+        val msg = pendingUpgradeMsg
+        upgradeFeedback = msg
+        failedRetryWeaponId = pendingRetryWeaponId
+        pendingUpgradeMsg = null
+        pendingRetryWeaponId = null
+        isUpgrading = false
+        if (msg != null) {
+            if (msg.contains("失敗")) SfxManager.playUpgradeFail() else SfxManager.playUpgradeSuccess()
+        }
+    }
+
+    LaunchedEffect(isUpgrading) {
+        if (isUpgrading && pendingUpgradeMsg != null) {
+            for (s in 1..8) {
+                upgradeStep = s
+                SfxManager.playUpgradeTick(s)
+                delay(95L)
+            }
+            if (isUpgrading) finishGachaUpgradeEffect()
+        }
+    }
+
+    fun highestRarityOf(list: List<Weapon>): String = when {
+        list.any { it.rarity == "SSR" } -> "SSR"
+        list.any { it.rarity == "SR" }  -> "SR"
+        list.any { it.rarity == "R" }   -> "R"
+        else -> "N"
+    }
+
+    LaunchedEffect(isRolling) {
+        if (isRolling && pendingPulledList.isNotEmpty()) {
+            for (step in 1..10) {
+                rollingStep = step
+                SfxManager.playGachaTick(step)
+                delay(105L)
+            }
+            val finalResults = pendingPulledList
+            lastPulledList = finalResults
+            pendingPulledList = emptyList()
+            isRolling = false
+            SfxManager.playGachaResult(highestRarityOf(finalResults))
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -265,9 +427,13 @@ fun WeaponGachaDialog(
                     Button(
                         onClick = {
                             val res = onPullGacha()
-                            if (res != null) lastPulledList = listOf(res)
+                            if (res != null) {
+                                lastPulledList = emptyList()
+                                pendingPulledList = listOf(res)
+                                isRolling = true
+                            }
                         },
-                        enabled = stats.coins >= GACHA_COST,
+                        enabled = stats.coins >= GACHA_COST && !isRolling,
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                     ) {
@@ -276,9 +442,13 @@ fun WeaponGachaDialog(
                     Button(
                         onClick = {
                             val res = onPullGacha10()
-                            if (res != null) lastPulledList = res
+                            if (res != null) {
+                                lastPulledList = emptyList()
+                                pendingPulledList = res
+                                isRolling = true
+                            }
                         },
-                        enabled = stats.coins >= GACHA_10_COST,
+                        enabled = stats.coins >= GACHA_10_COST && !isRolling,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
                         modifier = Modifier.weight(1.3f),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
@@ -287,7 +457,59 @@ fun WeaponGachaDialog(
                     }
                 }
 
-                if (lastPulledList.isNotEmpty()) {
+                if (isRolling && pendingPulledList.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val topRarity = highestRarityOf(pendingPulledList)
+                    val revealColor = if (rollingStep >= 7) rarityColorCompose(topRarity) else Color(0xFF3B82F6)
+                    val spinIcons = listOf("✨", "⚔️", "🌟", "💎", "🔥", "⚡")
+                    val icon = spinIcons[rollingStep % spinIcons.size]
+                    val hypeText = when {
+                        rollingStep >= 8 && topRarity == "SSR" -> "🌈 激アツ！！金色の光が溢れ出す…！！"
+                        rollingStep >= 8 && topRarity == "SR"  -> "🟣 紫のオーラが輝いている…！"
+                        else -> "抽選中… $icon"
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = revealColor.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(2.dp, revealColor, RoundedCornerShape(12.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(icon, fontSize = 36.sp)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = hypeText,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = revealColor
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { rollingStep / 10f },
+                                color = revealColor,
+                                modifier = Modifier.fillMaxWidth().height(6.dp)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            TextButton(
+                                onClick = {
+                                    val finalResults = pendingPulledList
+                                    isRolling = false
+                                    pendingPulledList = emptyList()
+                                    lastPulledList = finalResults
+                                    SfxManager.playGachaResult(highestRarityOf(finalResults))
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text("スキップ >>", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                } else if (lastPulledList.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     if (lastPulledList.size == 1) {
                         val w = lastPulledList.first()
@@ -342,34 +564,64 @@ fun WeaponGachaDialog(
                     }
                 }
 
-                upgradeFeedback?.let { msg ->
+                if (isUpgrading) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Text(msg, fontSize = 11.sp, color = Color(0xFF047857))
-                            failedRetryWeaponId?.let { wId ->
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Button(
-                                    onClick = {
-                                        onAdRetryUpgrade(wId) { resultMsg ->
-                                            upgradeFeedback = resultMsg
-                                            if (resultMsg.startsWith("🎬 広告リトライ")) {
-                                                failedRetryWeaponId = null
+                    WeaponUpgradeEffectCard(
+                        step = upgradeStep,
+                        onSkip = { finishGachaUpgradeEffect() }
+                    )
+                } else {
+                    upgradeFeedback?.let { msg ->
+                        val isFail = msg.contains("失敗")
+                        val isSuccess = msg.contains("成功")
+                        val cardBg = when {
+                            isSuccess -> Color(0xFFECFDF5)
+                            isFail -> Color(0xFFFEF2F2)
+                            else -> Color(0xFFECFDF5)
+                        }
+                        val borderCol = when {
+                            isSuccess -> Color(0xFF10B981)
+                            isFail -> Color(0xFFEF4444)
+                            else -> Color(0xFF10B981)
+                        }
+                        val textCol = when {
+                            isSuccess -> Color(0xFF047857)
+                            isFail -> Color(0xFFB91C1C)
+                            else -> Color(0xFF047857)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = cardBg),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, borderCol, RoundedCornerShape(10.dp))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textCol)
+                                failedRetryWeaponId?.let { wId ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            onAdRetryUpgrade(wId) { resultMsg ->
+                                                if (resultMsg.startsWith("🎬 広告リトライ")) {
+                                                    pendingUpgradeMsg = resultMsg
+                                                    pendingRetryWeaponId = null
+                                                    isUpgrading = true
+                                                } else {
+                                                    upgradeFeedback = resultMsg
+                                                }
                                             }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        if (stats.hasAdSkipPass) "👑 パス特典で1回だけ即・再抽選（広告スキップ）"
-                                        else "🎬 動画広告を見て1回だけ無料で再抽選",
-                                        fontSize = 11.sp
-                                    )
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            if (stats.hasAdSkipPass) "👑 パス特典で1回だけ即・再抽選（広告スキップ）"
+                                            else "🎬 動画広告を見て1回だけ無料で再抽選",
+                                            fontSize = 11.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -443,9 +695,13 @@ fun WeaponGachaDialog(
                                 OutlinedButton(
                                     onClick = {
                                         val msg = onUpgradeWithDuplicate(w.id)
-                                        upgradeFeedback = msg
-                                        failedRetryWeaponId = if (msg != null && msg.startsWith("💥")) w.id else null
+                                        if (msg != null) {
+                                            pendingUpgradeMsg = msg
+                                            pendingRetryWeaponId = if (msg.startsWith("💥")) w.id else null
+                                            isUpgrading = true
+                                        }
                                     },
+                                    enabled = !isUpgrading && !isRolling,
                                     modifier = Modifier.fillMaxWidth(),
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
@@ -471,19 +727,55 @@ fun BrainrotDexDialog(
     caughtIds: Set<String>,
     companionId: String?,
     intimacyMap: Map<String, Int>,
+    intimacyPointsMap: Map<String, Int> = emptyMap(),
     defeatedSecretBoss: Boolean,
     onSetCompanion: (String?) -> Unit,
     onChallengeSecretBoss: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedFilter by remember { mutableStateOf("すべて") }
+    var selectedDexTab by remember { mutableStateOf("通常") }        // 通常, EX
+    var selectedStatus by remember { mutableStateOf("すべて") }      // すべて, 取得済, 未取得
+    var selectedHabitat by remember { mutableStateOf("すべて") }     // すべて, 街, ジャングル
+    var selectedRarity by remember { mutableStateOf("すべて") }      // すべて, N, R, SR, SSR
+    var selectedSkill by remember { mutableStateOf("すべて") }       // すべて, ATK, HP, COIN, XP, REGEN
+    var selectedSort by remember { mutableStateOf("No.順") }         // No.順, レア度順, 親密度順
+    var showDetailFilters by remember { mutableStateOf(false) }
     var selectedMonster by remember { mutableStateOf<BrainrotMonster?>(null) }
 
-    val filteredList = remember(selectedFilter) {
-        when (selectedFilter) {
-            "街" -> MasterData.brainrots.filter { it.habitat == "街" }
-            "ジャングル" -> MasterData.brainrots.filter { it.habitat == "ジャングル" }
-            else -> MasterData.brainrots
+    val activeDetailCount = listOf(
+        selectedHabitat != "すべて",
+        selectedRarity != "すべて",
+        selectedSkill != "すべて",
+        selectedSort != "No.順"
+    ).count { it }
+
+    fun rarityRank(r: String): Int = when (r) {
+        "SSR" -> 4
+        "SR"  -> 3
+        "R"   -> 2
+        else  -> 1
+    }
+
+    val sourceList = if (selectedDexTab == "EX") ALL_EX_MONSTERS else MasterData.brainrots
+    val filteredList = remember(
+        selectedDexTab, selectedStatus, selectedHabitat, selectedRarity, selectedSkill, selectedSort, caughtIds, intimacyMap
+    ) {
+        val base = sourceList.filter { m ->
+            val isCaught = caughtIds.contains(m.id)
+            val statusOk = when (selectedStatus) {
+                "取得済" -> isCaught
+                "未取得" -> !isCaught
+                else -> true
+            }
+            val habitatOk = selectedHabitat == "すべて" || m.habitat == selectedHabitat
+            val rarityOk = selectedRarity == "すべて" || m.rarity == selectedRarity
+            val skillOk = selectedSkill == "すべて" || (isCaught && m.skillType == selectedSkill)
+            statusOk && habitatOk && rarityOk && skillOk
+        }
+        when (selectedSort) {
+            "レア度順" -> base.sortedWith(compareByDescending<BrainrotMonster> { rarityRank(it.rarity) }.thenBy { it.no })
+            "親密度順" -> base.sortedWith(compareByDescending<BrainrotMonster> { intimacyMap[it.id] ?: 0 }.thenBy { it.no })
+            else -> base.sortedBy { it.no }
         }
     }
 
@@ -492,19 +784,34 @@ fun BrainrotDexDialog(
         title = {
             Column {
                 val totalDex = MasterData.brainrots.size
-                val pct = if (totalDex > 0) ((caughtIds.size * 100.0) / totalDex).toInt() else 0
+                val normalCaught = MasterData.brainrots.count { caughtIds.contains(it.id) }
+                val exCaught = ALL_EX_MONSTERS.count { caughtIds.contains(it.id) }
+                val pct = if (totalDex > 0) ((normalCaught * 100.0) / totalDex).toInt() else 0
                 Text(
-                    "📖 ブレインロット図鑑 (${caughtIds.size}/$totalDex・${pct}%)",
+                    "📖 ブレインロット図鑑 ($normalCaught/$totalDex・${pct}%)",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "称号: ${dexTitleFor(caughtIds.size, totalDex, defeatedSecretBoss)}",
+                    "称号: ${dexTitleFor(normalCaught, totalDex, defeatedSecretBoss)}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (defeatedSecretBoss) Color(0xFFDB2777) else Color(0xFFD97706)
                 )
-                if (totalDex > 0 && caughtIds.size >= totalDex) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = selectedDexTab == "通常",
+                        onClick = { selectedDexTab = "通常" },
+                        label = { Text("📖 通常 ($normalCaught/$totalDex)", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = selectedDexTab == "EX",
+                        onClick = { selectedDexTab = "EX" },
+                        label = { Text("🌟 EX ($exCaught/${ALL_EX_MONSTERS.size})", fontSize = 11.sp) }
+                    )
+                }
+                if (totalDex > 0 && normalCaught >= totalDex) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Button(
                         onClick = {
@@ -527,18 +834,154 @@ fun BrainrotDexDialog(
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("すべて", "街", "ジャングル").forEach { tab ->
+                // 1段目：所持状況フィルター ＋ 詳細絞り込みトグル
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(listOf("すべて", "取得済", "未取得")) { tab ->
                         FilterChip(
-                            selected = selectedFilter == tab,
-                            onClick = { selectedFilter = tab },
-                            label = { Text(tab, fontSize = 11.sp) }
+                            selected = selectedStatus == tab,
+                            onClick = { selectedStatus = tab },
+                            label = { Text(tab, fontSize = 10.sp) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = showDetailFilters || activeDetailCount > 0,
+                            onClick = { showDetailFilters = !showDetailFilters },
+                            label = {
+                                val badge = if (activeDetailCount > 0) "($activeDetailCount)" else ""
+                                Text(if (showDetailFilters) "▲絞り込み$badge" else "⚙️絞り込み$badge", fontSize = 10.sp)
+                            }
                         )
                     }
                 }
+
+                // 詳細絞り込みパネル（生息・レアリティ・スキル・並び替え）
+                if (showDetailFilters) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            // 生息エリア
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                item { Text("生息:", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                items(listOf("すべて", "街", "ジャングル")) { h ->
+                                    FilterChip(
+                                        selected = selectedHabitat == h,
+                                        onClick = { selectedHabitat = h },
+                                        label = { Text(h, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                            // レアリティ
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                item { Text("レア:", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                items(listOf("すべて", "N", "R", "SR", "SSR")) { r ->
+                                    FilterChip(
+                                        selected = selectedRarity == r,
+                                        onClick = { selectedRarity = r },
+                                        label = { Text(r, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                            // お供スキル（取得済から検索）
+                            val skillOptions = listOf(
+                                "すべて" to "すべて",
+                                "ATK" to "攻撃",
+                                "HP" to "HP",
+                                "COIN" to "コイン",
+                                "XP" to "XP",
+                                "REGEN" to "回復"
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                item { Text("スキル:", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                items(skillOptions) { (key, label) ->
+                                    FilterChip(
+                                        selected = selectedSkill == key,
+                                        onClick = { selectedSkill = key },
+                                        label = { Text(label, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                            // 並び替え ＋ リセット
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                item { Text("並び:", fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                                items(listOf("No.順", "レア度順", "親密度順")) { s ->
+                                    FilterChip(
+                                        selected = selectedSort == s,
+                                        onClick = { selectedSort = s },
+                                        label = { Text(s, fontSize = 10.sp) }
+                                    )
+                                }
+                                if (selectedStatus != "すべて" || activeDetailCount > 0) {
+                                    item {
+                                        TextButton(
+                                            onClick = {
+                                                selectedStatus = "すべて"
+                                                selectedHabitat = "すべて"
+                                                selectedRarity = "すべて"
+                                                selectedSkill = "すべて"
+                                                selectedSort = "No.順"
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                        ) {
+                                            Text("リセット", fontSize = 10.sp, color = Color(0xFFDC2626))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "表示中: ${filteredList.size}件",
+                    fontSize = 10.sp,
+                    color = Color.Gray
+                )
             }
         },
         text = {
+            if (filteredList.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("条件に一致するブレインロットがいません", fontSize = 12.sp, color = Color.Gray)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = {
+                        selectedStatus = "すべて"
+                        selectedHabitat = "すべて"
+                        selectedRarity = "すべて"
+                        selectedSkill = "すべて"
+                        selectedSort = "No.順"
+                    }) {
+                        Text("絞り込みをリセット", fontSize = 11.sp)
+                    }
+                }
+            } else {
             LazyColumn(
                 modifier = Modifier.heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -619,6 +1062,7 @@ fun BrainrotDexDialog(
                     }
                 }
             }
+            }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("閉じる") }
@@ -667,6 +1111,15 @@ fun BrainrotDexDialog(
                         color = Color(0xFFEC4899),
                         modifier = Modifier.fillMaxWidth().height(7.dp)
                     )
+                    if (!isMax) {
+                        val pts = (intimacyPointsMap[m.id] ?: 0).coerceIn(0, INTIMACY_POINTS_PER_LEVEL - 1)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "次の親密度+1まで: $pts / $INTIMACY_POINTS_PER_LEVEL pt（お供に設定中のみ増加）",
+                            fontSize = 10.sp,
+                            color = Color.Gray
+                        )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Surface(
@@ -685,6 +1138,14 @@ fun BrainrotDexDialog(
                                 "${m.skillName}（現在: ${companionSkillDesc(m, intimacy)} / MAX時: ${companionSkillDesc(m, MAX_INTIMACY)}）"
                             }
                             Text("お供スキル: $skillText", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                            if (m.isEx && m.creatorName.isNotEmpty()) {
+                                Text(
+                                    "✨ 考案: ${m.creatorName}（${m.implementedMonth}）",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFDB2777)
+                                )
+                            }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(m.description, fontSize = 12.sp)
                         }
@@ -732,6 +1193,7 @@ fun BattleDialog(
 
     fun performTurn(isSpecial: Boolean) {
         if (battleState != "FIGHTING") return
+        SfxManager.playAttack()
 
         val hit = if (isSpecial) Random.nextInt(100) < 70 else true
         val dmg = if (!hit) {
@@ -746,10 +1208,11 @@ fun BattleDialog(
         monsterHp = nextMonsterHp
 
         if (nextMonsterHp <= 0) {
-            val coinBase = (monster.rewardCoins * (1.0 + playerStats.companionCoinPercent / 100.0)).roundToInt()
+            val coinBase = (monster.rewardCoins * 0.6 * (1.0 + playerStats.companionCoinPercent / 100.0)).roundToInt().coerceAtLeast(1)
             val coinPreview = if (playerStats.xpBoostBattlesLeft > 0) "${coinBase * 2}🪙 (2倍!)" else "${coinBase}🪙"
             battleLog = "${playerStats.equippedWeapon.name} で ${dmg} ダメージ！\n勝利！ ${monster.name} をゲットした！\n(+$coinPreview)"
             battleState = "WIN"
+            SfxManager.playVictory()
             return
         }
 
@@ -966,6 +1429,7 @@ fun DebugModeDialog(
     onUnlockAllDex: () -> Unit,
     onUnlockAllWeapons: () -> Unit,
     onToggleAdSkipPass: () -> Unit,
+    onAddSugorokuDice: (Int) -> Unit,
     onResetAllData: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1200,6 +1664,15 @@ fun DebugModeDialog(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) { Text(if (stats.hasAdSkipPass) "👑 快適パス: ON (タップでOFF)" else "👑 快適パス: OFF (タップでON)", fontSize = 12.sp) }
+
+                        Button(
+                            onClick = {
+                                onAddSugorokuDice(5)
+                                feedback = "🎲 すごろくサイコロを +5 しました"
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("🎲 すごろくサイコロ +5 (現在: ${stats.sugorokuDice}個)", fontSize = 12.sp) }
 
                         OutlinedButton(
                             onClick = {
@@ -1507,6 +1980,330 @@ fun ArenaBattleDialog(
                         ) {
                             Text(if (battleOutcome == "WIN") "🔥 次の相手と対戦する" else "🔄 新しい相手にリベンジ")
                         }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("閉じる") }
+        }
+    )
+}
+
+
+@Composable
+fun SaveRouteDialog(
+    savedRoutes: List<SavedRoute>,
+    onSave: (slot: Int, name: String) -> Unit,
+    onDelete: (slot: Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val defaultSlot = (0..2).firstOrNull { s -> savedRoutes.none { it.slot == s } } ?: 0
+    var selectedSlot by remember { mutableStateOf(defaultSlot) }
+    var routeName by remember {
+        mutableStateOf(
+            savedRoutes.find { it.slot == defaultSlot }?.name ?: when (defaultSlot) {
+                0 -> "通勤"
+                1 -> "通学"
+                else -> "自宅"
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("⭐ いつもの経路に登録 (最大3件)", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("保存先スロットを選択:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    (0..2).forEach { slot ->
+                        val existing = savedRoutes.find { it.slot == slot }
+                        val label = existing?.name ?: "枠${slot + 1}(空)"
+                        FilterChip(
+                            selected = selectedSlot == slot,
+                            onClick = {
+                                selectedSlot = slot
+                                routeName = existing?.name ?: when (slot) {
+                                    0 -> "通勤"
+                                    1 -> "通学"
+                                    else -> "自宅"
+                                }
+                            },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                Text("プリセット名:", fontSize = 11.sp, color = Color.Gray)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("通勤", "通学", "自宅", "駅").forEach { preset ->
+                        AssistChip(
+                            onClick = { routeName = preset },
+                            label = { Text(preset, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = routeName,
+                    onValueChange = { if (it.length <= 10) routeName = it },
+                    label = { Text("経路の名前 (10文字以内)", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val existingInSlot = savedRoutes.find { it.slot == selectedSlot }
+                if (existingInSlot != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onDelete(selectedSlot)
+                            onDismiss()
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDC2626)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("🗑️ 「${existingInSlot.name}」を削除する", fontSize = 11.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) { Text("キャンセル") }
+                Button(onClick = {
+                    onSave(selectedSlot, routeName)
+                    onDismiss()
+                }) {
+                    Text("この目的地を登録")
+                }
+            }
+        }
+    )
+}
+
+
+@Composable
+fun SugorokuEventDialog(
+    stats: PlayerStats,
+    canClaimDailyAdDice: Boolean,
+    onRollResult: (roll: Int) -> Pair<String, Boolean>?,
+    onClaimDailyAdDice: (onResult: (String) -> Unit) -> Unit,
+    onOpenDex: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var isRolling by remember { mutableStateOf(false) }
+    var rollingFace by remember { mutableStateOf(1) }
+    var feedbackMsg by remember { mutableStateOf<String?>(null) }
+    var reachedGoal by remember { mutableStateOf(false) }
+
+    val remainStepsForNextDice = SUGOROKU_STEPS_PER_DICE - (stats.totalSteps % SUGOROKU_STEPS_PER_DICE)
+    val playerIcon = stats.companionMonster?.emoji ?: "🧭"
+
+    LaunchedEffect(isRolling) {
+        if (isRolling) {
+            for (step in 1..8) {
+                rollingFace = Random.nextInt(1, 7)
+                SfxManager.playGachaTick(step)
+                delay(85L)
+            }
+            val finalRoll = Random.nextInt(1, 7)
+            rollingFace = finalRoll
+            val res = onRollResult(finalRoll)
+            if (res != null) {
+                feedbackMsg = res.first
+                reachedGoal = res.second
+                if (res.second) SfxManager.playVictory() else SfxManager.playCoin()
+            }
+            isRolling = false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🎲 お散歩すごろくイベント", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "🎲 ${stats.sugorokuDice}個",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF7C3AED)
+                    )
+                }
+                Text(
+                    text = "ゴール報酬: ${EX_EVENT_MONSTER.emoji}[EX] ${EX_EVENT_MONSTER.name}（${stats.sugorokuLaps}周達成）",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFDB2777)
+                )
+                Text(
+                    text = "あと ${remainStepsForNextDice}歩 でサイコロ+1（${SUGOROKU_STEPS_PER_DICE}歩ごと）",
+                    fontSize = 10.sp,
+                    color = Color.Gray
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // 20マス＋スタートを5列グリッド風で表示
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SUGOROKU_BOARD.chunked(5).forEach { rowTiles ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            rowTiles.forEach { tile ->
+                                val isHere = stats.sugorokuPos == tile.index
+                                val isGoal = tile.type == "GOAL"
+                                val bg = when {
+                                    isHere -> Color(0xFFDDD6FE)
+                                    isGoal -> Color(0xFFFCE7F3)
+                                    tile.index < stats.sugorokuPos -> Color(0xFFF3F4F6)
+                                    else -> Color.White
+                                }
+                                val borderCol = when {
+                                    isHere -> Color(0xFF7C3AED)
+                                    isGoal -> Color(0xFFDB2777)
+                                    else -> Color.LightGray
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(bg)
+                                        .border(if (isHere || isGoal) 2.dp else 1.dp, borderCol, RoundedCornerShape(6.dp))
+                                        .padding(2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = if (isHere) playerIcon else tile.emoji,
+                                            fontSize = 16.sp
+                                        )
+                                        Text(
+                                            text = if (tile.index == 0) "S" else if (isGoal) "GOAL" else "${tile.index}.${tile.label}",
+                                            fontSize = 7.sp,
+                                            fontWeight = if (isHere || isGoal) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                            repeat(5 - rowTiles.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // サイコロ演出／結果メッセージ
+                if (isRolling) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F3FF)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.5.dp, Color(0xFF7C3AED), RoundedCornerShape(10.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("🎲 $rollingFace", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF7C3AED))
+                            Text("サイコロを振っています…", fontSize = 11.sp, color = Color(0xFF5B21B6))
+                        }
+                    }
+                } else if (feedbackMsg != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (reachedGoal) Color(0xFFFDF2F8) else Color(0xFFECFDF5)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.5.dp,
+                                if (reachedGoal) Color(0xFFDB2777) else Color(0xFF10B981),
+                                RoundedCornerShape(10.dp)
+                            )
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(
+                                text = feedbackMsg!!,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (reachedGoal) Color(0xFF9D174D) else Color(0xFF047857)
+                            )
+                            if (reachedGoal) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenDex()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDB2777)),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(vertical = 4.dp)
+                                ) {
+                                    Text("🌟 EX図鑑で確認する", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // アクションボタン
+                Button(
+                    onClick = {
+                        reachedGoal = false
+                        isRolling = true
+                    },
+                    enabled = stats.sugorokuDice > 0 && !isRolling,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (stats.sugorokuDice > 0) "🎲 サイコロを振る (残${stats.sugorokuDice}個)" else "🎲 サイコロがありません（歩いて貯めよう！）",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (canClaimDailyAdDice) {
+                    OutlinedButton(
+                        onClick = {
+                            onClaimDailyAdDice { msg ->
+                                feedbackMsg = msg
+                                reachedGoal = false
+                            }
+                        },
+                        enabled = !isRolling,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (stats.hasAdSkipPass) "👑 パス特典：今日のボーナスサイコロ+1（広告なし）"
+                            else "🎬 動画広告を見て今日のサイコロ+1（1日1回）",
+                            fontSize = 10.sp
+                        )
                     }
                 }
             }

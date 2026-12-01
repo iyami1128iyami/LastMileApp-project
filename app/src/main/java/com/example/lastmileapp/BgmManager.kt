@@ -4,85 +4,75 @@ import android.content.Context
 import android.media.MediaPlayer
 
 object BgmManager {
-    private const val PREF_NAME = "brainwalk_rpg_prefs"
+    private const val PREFS_NAME = "brainwalk_audio_prefs"
     private const val KEY_BGM_ENABLED = "bgm_enabled"
-    private val AUDIO_EXTS = listOf(".mp3", ".m4a", ".ogg", ".wav", ".aac", ".flac")
 
     private var mediaPlayer: MediaPlayer? = null
-    private var currentAssetPath: String? = null
+    private var currentTrackResName: String? = null
+    private var isBattleMode: Boolean = false
 
     fun isEnabled(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getBoolean(KEY_BGM_ENABLED, true)
     }
 
     fun toggle(context: Context): Boolean {
         val next = !isEnabled(context)
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_BGM_ENABLED, next)
             .apply()
         if (next) {
-            startIfEnabled(context)
+            resume(context)
         } else {
             pause()
         }
         return next
     }
 
-    private fun findBgmAssetPath(context: Context): String? {
-        return runCatching {
-            val bgmDirFiles = context.assets.list("bgm")?.sorted().orEmpty()
-            val inDir = bgmDirFiles.firstOrNull { name ->
-                AUDIO_EXTS.any { ext -> name.lowercase().endsWith(ext) }
-            }
-            if (inDir != null) return@runCatching "bgm/$inDir"
-
-            val rootFiles = context.assets.list("")?.sorted().orEmpty()
-            rootFiles.firstOrNull { name ->
-                val lower = name.lowercase()
-                lower.startsWith("bgm.") && AUDIO_EXTS.any { ext -> lower.endsWith(ext) }
-            }
-        }.getOrNull()
+    fun setBattleMode(context: Context, battle: Boolean) {
+        if (isBattleMode == battle && mediaPlayer?.isPlaying == true) return
+        isBattleMode = battle
+        if (isEnabled(context)) {
+            playTrack(context, if (battle) "bgm_battle" else "bgm_field")
+        }
     }
 
-    fun startIfEnabled(context: Context) {
+    fun resume(context: Context) {
         if (!isEnabled(context)) return
-        val existing = mediaPlayer
-        if (existing != null) {
+        val targetTrack = if (isBattleMode) "bgm_battle" else "bgm_field"
+        if (mediaPlayer != null && currentTrackResName == targetTrack) {
             runCatching {
-                if (!existing.isPlaying) existing.start()
+                if (mediaPlayer?.isPlaying == false) {
+                    mediaPlayer?.start()
+                }
             }
             return
         }
+        playTrack(context, targetTrack)
+    }
 
-        val assetPath = findBgmAssetPath(context) ?: return
+    private fun playTrack(context: Context, resName: String) {
+        release()
+        val appCtx = context.applicationContext
+        val resId = appCtx.resources.getIdentifier(resName, "raw", appCtx.packageName)
+        if (resId == 0) return
+
         runCatching {
-            val afd = context.assets.openFd(assetPath)
-            val mp = MediaPlayer().apply {
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                afd.close()
-                isLooping = true
-                setVolume(0.45f, 0.45f)
-                prepare()
-                start()
-            }
+            val mp = MediaPlayer.create(appCtx, resId) ?: return
+            mp.isLooping = true
+            mp.setVolume(0.45f, 0.45f)
+            mp.start()
             mediaPlayer = mp
-            currentAssetPath = assetPath
-        }.onFailure {
-            release()
+            currentTrackResName = resName
         }
     }
 
     fun pause() {
         runCatching {
-            mediaPlayer?.let { if (it.isPlaying) it.pause() }
-        }
-    }
-
-    fun resume(context: Context) {
-        if (isEnabled(context)) {
-            startIfEnabled(context)
+            if (mediaPlayer?.isPlaying == true) {
+                mediaPlayer?.pause()
+            }
         }
     }
 
@@ -92,6 +82,6 @@ object BgmManager {
             mediaPlayer?.release()
         }
         mediaPlayer = null
-        currentAssetPath = null
+        currentTrackResName = null
     }
 }

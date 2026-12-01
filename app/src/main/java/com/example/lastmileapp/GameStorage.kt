@@ -24,9 +24,12 @@ class GameStorage(context: Context) {
             if (lv > 0) upgrades[w.id] = lv
         }
         val intimacyMap = mutableMapOf<String, Int>()
-        MasterData.brainrots.forEach { m ->
+        val intimacyPtsMap = mutableMapOf<String, Int>()
+        (MasterData.brainrots + ALL_EX_MONSTERS).forEach { m ->
             val v = prefs.getInt("intimacy_${m.id}", 0)
             if (v > 0) intimacyMap[m.id] = v.coerceAtMost(MAX_INTIMACY)
+            val p = prefs.getInt("intimacy_pts_${m.id}", 0)
+            if (p > 0) intimacyPtsMap[m.id] = p.coerceIn(0, INTIMACY_POINTS_PER_LEVEL - 1)
         }
         val duplicateMap = mutableMapOf<String, Int>()
         MasterData.weapons.forEach { w ->
@@ -53,24 +56,37 @@ class GameStorage(context: Context) {
             skipCaughtBattle = prefs.getBoolean("skip_caught_battle", false),
             companionMonsterId = prefs.getString("companion_monster_id", null),
             companionIntimacy = intimacyMap,
+            companionIntimacyPoints = intimacyPtsMap,
             weaponDuplicates = duplicateMap,
             arenaWinStreak = prefs.getInt("arena_win_streak", 0),
             arenaBestWinStreak = prefs.getInt("arena_best_win_streak", 0),
             defeatedSecretBoss = prefs.getBoolean("defeated_secret_boss", false),
-            hasAdSkipPass = prefs.getBoolean("has_ad_skip_pass", false)
+            hasAdSkipPass = prefs.getBoolean("has_ad_skip_pass", false),
+            sugorokuDice = prefs.getInt("sugoroku_dice", 1),
+            sugorokuPos = prefs.getInt("sugoroku_pos", 0),
+            sugorokuLaps = prefs.getInt("sugoroku_laps", 0)
         )
     }
 
-    private fun withAddedIntimacy(
-        map: Map<String, Int>,
-        monsterId: String?,
-        delta: Int
-    ): Map<String, Int> {
-        if (monsterId == null || delta <= 0) return map
-        val next = map.toMutableMap()
-        val updatedVal = ((next[monsterId] ?: 0) + delta).coerceAtMost(MAX_INTIMACY)
-        next[monsterId] = updatedVal
-        return next
+    // お供に設定中のキャラのみ親密度ポイントを加算し、100ptごとに親密度+1
+    private fun withAddedIntimacyPoints(
+        intimacyMap: Map<String, Int>,
+        pointsMap: Map<String, Int>,
+        companionId: String?,
+        deltaPoints: Int
+    ): Pair<Map<String, Int>, Map<String, Int>> {
+        if (companionId == null || deltaPoints <= 0) return Pair(intimacyMap, pointsMap)
+        val curLv = (intimacyMap[companionId] ?: 0).coerceIn(0, MAX_INTIMACY)
+        if (curLv >= MAX_INTIMACY) return Pair(intimacyMap, pointsMap)
+
+        val totalPts = (pointsMap[companionId] ?: 0) + deltaPoints
+        val lvGain = totalPts / INTIMACY_POINTS_PER_LEVEL
+        val nextLv = (curLv + lvGain).coerceAtMost(MAX_INTIMACY)
+        val nextPts = if (nextLv >= MAX_INTIMACY) 0 else totalPts % INTIMACY_POINTS_PER_LEVEL
+
+        val nextIntimacy = intimacyMap.toMutableMap().apply { put(companionId, nextLv) }
+        val nextPoints = pointsMap.toMutableMap().apply { put(companionId, nextPts) }
+        return Pair(nextIntimacy, nextPoints)
     }
 
     fun recordLaunch(): PlayerStats {
@@ -95,13 +111,16 @@ class GameStorage(context: Context) {
         val current = loadStats()
         val passXpBonus = if (current.hasAdSkipPass) 0.20 else 0.0
         val xpMult = 1.0 + (current.companionXpPercent / 100.0) + passXpBonus
-        val gainedXp = ((meters / 10f) * xpMult).roundToInt().coerceAtLeast(1)
-        val intimacyGain = (meters / 50f).toInt()
-        val nextIntimacy = withAddedIntimacy(current.companionIntimacy, current.companionMonsterId, intimacyGain)
+        val gainedXp = ((meters / 50f) * xpMult).roundToInt().coerceAtLeast(1)
+        val intimacyPtsGain = (meters / 50f).toInt() * 2
+        val (nextIntimacy, nextIntimacyPts) = withAddedIntimacyPoints(
+            current.companionIntimacy, current.companionIntimacyPoints, current.companionMonsterId, intimacyPtsGain
+        )
         val updated = current.copy(
             totalDistanceMeters = current.totalDistanceMeters + meters,
             xp = current.xp + gainedXp,
-            companionIntimacy = nextIntimacy
+            companionIntimacy = nextIntimacy,
+            companionIntimacyPoints = nextIntimacyPts
         )
         saveStats(updated)
         return updated
@@ -125,13 +144,21 @@ class GameStorage(context: Context) {
         val gained = (newUnits - oldUnits).coerceAtLeast(0)
         val passXpBonus = if (current.hasAdSkipPass) 0.20 else 0.0
         val xpMult = 1.0 + (current.companionXpPercent / 100.0) + passXpBonus
-        val gainedXp = (gained * 5 * xpMult).roundToInt()
-        val nextIntimacy = withAddedIntimacy(current.companionIntimacy, current.companionMonsterId, gained)
+        val gainedXp = (gained * 2 * xpMult).roundToInt()
+        val (nextIntimacy, nextIntimacyPts) = withAddedIntimacyPoints(
+            current.companionIntimacy, current.companionIntimacyPoints, current.companionMonsterId, gained * 2
+        )
+
+        val oldDiceUnits = current.totalSteps / SUGOROKU_STEPS_PER_DICE
+        val newDiceUnits = newTotalSteps / SUGOROKU_STEPS_PER_DICE
+        val gainedDice = (newDiceUnits - oldDiceUnits).coerceAtLeast(0)
 
         val updated = current.copy(
             totalSteps = newTotalSteps,
             xp = current.xp + gainedXp,
-            companionIntimacy = nextIntimacy
+            companionIntimacy = nextIntimacy,
+            companionIntimacyPoints = nextIntimacyPts,
+            sugorokuDice = current.sugorokuDice + gainedDice
         )
         saveStats(updated)
         return updated
@@ -388,19 +415,21 @@ class GameStorage(context: Context) {
         val current = loadStats()
         val isBoosted = current.xpBoostBattlesLeft > 0
         val coinMult = (1.0 + (current.companionCoinPercent / 100.0)) * (if (isBoosted) 2.0 else 1.0)
-        val gainedCoins = (monster.rewardCoins * coinMult).roundToInt()
+        val gainedCoins = (monster.rewardCoins * 0.6 * coinMult).roundToInt().coerceAtLeast(1)
         val gainedXp = 0
         val nextBoostLeft = if (isBoosted) current.xpBoostBattlesLeft - 1 else 0
 
-        // 捕獲したキャラの親密度 +3、お供に設定中のキャラの親密度 +5
-        var nextIntimacy = withAddedIntimacy(current.companionIntimacy, monster.id, 3)
-        nextIntimacy = withAddedIntimacy(nextIntimacy, current.companionMonsterId, 5)
+        // お供に設定中のキャラのみ親密度ポイント +10pt（100ptで親密度+1）
+        val (nextIntimacy, nextIntimacyPts) = withAddedIntimacyPoints(
+            current.companionIntimacy, current.companionIntimacyPoints, current.companionMonsterId, 10
+        )
 
         val updated = current.copy(
             coins = current.coins + gainedCoins,
             caughtMonsterIds = current.caughtMonsterIds + monster.id,
             xpBoostBattlesLeft = nextBoostLeft,
-            companionIntimacy = nextIntimacy
+            companionIntimacy = nextIntimacy,
+            companionIntimacyPoints = nextIntimacyPts
         )
         saveStats(updated)
         return Triple(updated, gainedCoins, gainedXp)
@@ -412,11 +441,14 @@ class GameStorage(context: Context) {
         val coinMult = (1.0 + (current.companionCoinPercent / 100.0)) * (if (isBoosted) 2.0 else 1.0)
         val gainedCoins = (SECRET_BOSS_MONSTER.rewardCoins * coinMult).roundToInt()
         val nextBoostLeft = if (isBoosted) current.xpBoostBattlesLeft - 1 else 0
-        val nextIntimacy = withAddedIntimacy(current.companionIntimacy, current.companionMonsterId, 15)
+        val (nextIntimacy, nextIntimacyPts) = withAddedIntimacyPoints(
+            current.companionIntimacy, current.companionIntimacyPoints, current.companionMonsterId, 50
+        )
         val updated = current.copy(
             coins = current.coins + gainedCoins,
             xpBoostBattlesLeft = nextBoostLeft,
             companionIntimacy = nextIntimacy,
+            companionIntimacyPoints = nextIntimacyPts,
             defeatedSecretBoss = true
         )
         saveStats(updated)
@@ -438,19 +470,55 @@ class GameStorage(context: Context) {
     }
 
     fun getLastExploreRecord(): Pair<LatLng, Long>? {
-        if (!prefs.contains("last_explore_time") || !prefs.contains("last_explore_lat")) return null
-        val lat = prefs.getFloat("last_explore_lat", 0f).toDouble()
-        val lon = prefs.getFloat("last_explore_lon", 0f).toDouble()
+        if (!prefs.contains("last_explore_time")) return null
+        val lat = prefs.getString("last_explore_lat_d", null)?.toDoubleOrNull()
+            ?: if (prefs.contains("last_explore_lat")) prefs.getFloat("last_explore_lat", 0f).toDouble() else return null
+        val lon = prefs.getString("last_explore_lon_d", null)?.toDoubleOrNull()
+            ?: if (prefs.contains("last_explore_lon")) prefs.getFloat("last_explore_lon", 0f).toDouble() else return null
         val time = prefs.getLong("last_explore_time", 0L)
+        if (time <= 0L) return null
         return Pair(LatLng(lat, lon), time)
     }
 
     fun saveExploreRecord(point: LatLng, timeMillis: Long = System.currentTimeMillis()) {
         prefs.edit()
-            .putFloat("last_explore_lat", point.latitude.toFloat())
-            .putFloat("last_explore_lon", point.longitude.toFloat())
+            .putString("last_explore_lat_d", point.latitude.toString())
+            .putString("last_explore_lon_d", point.longitude.toString())
             .putLong("last_explore_time", timeMillis)
             .apply()
+    }
+
+    // --- いつもの経路（最大3件） ---
+    fun loadSavedRoutes(): List<SavedRoute> {
+        val list = mutableListOf<SavedRoute>()
+        for (slot in 0 until 3) {
+            val name = prefs.getString("saved_route_name_$slot", null) ?: continue
+            val lat = prefs.getString("saved_route_lat_$slot", null)?.toDoubleOrNull() ?: continue
+            val lon = prefs.getString("saved_route_lon_$slot", null)?.toDoubleOrNull() ?: continue
+            list.add(SavedRoute(slot = slot, name = name, lat = lat, lon = lon))
+        }
+        return list
+    }
+
+    fun saveRoute(slot: Int, name: String, point: LatLng): List<SavedRoute> {
+        val s = slot.coerceIn(0, 2)
+        val cleanName = name.trim().ifEmpty { "経路${s + 1}" }.take(10)
+        prefs.edit()
+            .putString("saved_route_name_$s", cleanName)
+            .putString("saved_route_lat_$s", point.latitude.toString())
+            .putString("saved_route_lon_$s", point.longitude.toString())
+            .apply()
+        return loadSavedRoutes()
+    }
+
+    fun deleteRoute(slot: Int): List<SavedRoute> {
+        val s = slot.coerceIn(0, 2)
+        prefs.edit()
+            .remove("saved_route_name_$s")
+            .remove("saved_route_lat_$s")
+            .remove("saved_route_lon_$s")
+            .apply()
+        return loadSavedRoutes()
     }
 
 
@@ -460,7 +528,7 @@ class GameStorage(context: Context) {
         val current = loadStats()
         val nextStreak = current.arenaWinStreak + 1
         val nextBest = maxOf(current.arenaBestWinStreak, nextStreak)
-        val rewardCoins = 30 + (nextStreak * 10).coerceAtMost(200)
+        val rewardCoins = 10
         val updated = current.copy(
             coins = current.coins + rewardCoins,
             arenaWinStreak = nextStreak,
@@ -494,6 +562,124 @@ class GameStorage(context: Context) {
     fun setAdSkipPass(enabled: Boolean): PlayerStats {
         val current = loadStats()
         val updated = current.copy(hasAdSkipPass = enabled)
+        saveStats(updated)
+        return updated
+    }
+
+    // --- お散歩すごろくイベント ---
+    fun canClaimDailyAdDice(): Boolean {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        return prefs.getString("last_sugoroku_ad_dice_date", null) != today
+    }
+
+    fun claimDailyAdDice(): PlayerStats {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        prefs.edit().putString("last_sugoroku_ad_dice_date", today).apply()
+        val current = loadStats()
+        val updated = current.copy(sugorokuDice = current.sugorokuDice + 1)
+        saveStats(updated)
+        return updated
+    }
+
+    fun rollSugoroku(roll: Int): Triple<PlayerStats, String, Boolean>? {
+        val current = loadStats()
+        if (current.sugorokuDice <= 0) return null
+
+        var nextPos = (current.sugorokuPos + roll).coerceAtMost(SUGOROKU_GOAL_POS)
+        var nextDice = current.sugorokuDice - 1
+        var nextCoins = current.coins
+        var nextXp = current.xp
+        var nextPotion = current.potionCount
+        var nextTabasco = current.tabascoCount
+        var nextStun = current.stunCount
+        var nextCaught = current.caughtMonsterIds
+        var nextIntimacy = current.companionIntimacy
+        var nextIntimacyPts = current.companionIntimacyPoints
+        var nextLaps = current.sugorokuLaps
+
+        var tile = SUGOROKU_BOARD.getOrElse(nextPos) { SUGOROKU_BOARD.last() }
+        val notes = mutableListOf("🎲 出目は「$roll」！ ${nextPos}マス目（${tile.emoji}${tile.label}）に止まった！")
+
+        // 移動系マス（進む／戻る）を1回だけ適用
+        if (tile.type == "FORWARD") {
+            nextPos = (nextPos + tile.value).coerceAtMost(SUGOROKU_GOAL_POS)
+            tile = SUGOROKU_BOARD.getOrElse(nextPos) { SUGOROKU_BOARD.last() }
+            notes.add("🚀 さらに +${tile.value.takeIf { it > 0 } ?: 2}マス進んで ${nextPos}マス目（${tile.emoji}${tile.label}）へ！")
+        } else if (tile.type == "BACK") {
+            nextPos = (nextPos - tile.value).coerceAtLeast(0)
+            tile = SUGOROKU_BOARD.getOrElse(nextPos) { SUGOROKU_BOARD.first() }
+            notes.add("🌀 1マス戻って ${nextPos}マス目（${tile.emoji}${tile.label}）へ…")
+        }
+
+        var reachedGoal = false
+        when (tile.type) {
+            "COIN" -> {
+                nextCoins += tile.value
+                notes.add("🪙 コイン +${tile.value} をゲット！")
+            }
+            "XP" -> {
+                nextXp += tile.value
+                notes.add("✨ 経験値 +${tile.value}XP をゲット！")
+            }
+            "POTION" -> {
+                nextPotion += tile.value
+                notes.add("☕ カプチーノ回復薬をゲット！")
+            }
+            "TABASCO" -> {
+                nextTabasco += tile.value
+                notes.add("🌶️ 激辛タバスコをゲット！")
+            }
+            "STUN" -> {
+                nextStun += tile.value
+                notes.add("⚡ スタン・ホットスポットをゲット！")
+            }
+            "DICE" -> {
+                nextDice += tile.value
+                notes.add("🎲 ボーナス！サイコロ +${tile.value}個 獲得！")
+            }
+            "GOAL" -> {
+                reachedGoal = true
+                nextPos = 0
+                nextLaps += 1
+                val isFirstGet = !nextCaught.contains(EX_EVENT_MONSTER.id)
+                if (isFirstGet) {
+                    nextCaught = nextCaught + EX_EVENT_MONSTER.id
+                    nextCoins += 50
+                    notes.add("🎉 ゴール達成！EXブレインロット「${EX_EVENT_MONSTER.emoji}${EX_EVENT_MONSTER.name}」＋🪙50をゲット！（EX図鑑に登録）")
+                } else {
+                    nextCoins += 100
+                    if (current.companionMonsterId != null) {
+                        val res = withAddedIntimacyPoints(nextIntimacy, nextIntimacyPts, current.companionMonsterId, 30)
+                        nextIntimacy = res.first
+                        nextIntimacyPts = res.second
+                        notes.add("🎉 ${nextLaps}周目ゴール達成！周回報酬 🪙100 ＆ お供の親密度+30pt 獲得！")
+                    } else {
+                        notes.add("🎉 ${nextLaps}周目ゴール達成！周回報酬 🪙100 獲得！")
+                    }
+                }
+            }
+        }
+
+        val updated = current.copy(
+            coins = nextCoins,
+            xp = nextXp,
+            potionCount = nextPotion,
+            tabascoCount = nextTabasco,
+            stunCount = nextStun,
+            caughtMonsterIds = nextCaught,
+            companionIntimacy = nextIntimacy,
+            companionIntimacyPoints = nextIntimacyPts,
+            sugorokuDice = nextDice,
+            sugorokuPos = nextPos,
+            sugorokuLaps = nextLaps
+        )
+        saveStats(updated)
+        return Triple(updated, notes.joinToString("\n"), reachedGoal)
+    }
+
+    fun debugAddSugorokuDice(delta: Int): PlayerStats {
+        val current = loadStats()
+        val updated = current.copy(sugorokuDice = (current.sugorokuDice + delta).coerceAtLeast(0))
         saveStats(updated)
         return updated
     }
@@ -562,6 +748,8 @@ class GameStorage(context: Context) {
             .remove("last_explore_time")
             .remove("last_explore_lat")
             .remove("last_explore_lon")
+            .remove("last_explore_lat_d")
+            .remove("last_explore_lon_d")
             .apply()
     }
 
@@ -593,12 +781,18 @@ class GameStorage(context: Context) {
             .putInt("arena_best_win_streak", stats.arenaBestWinStreak)
             .putBoolean("defeated_secret_boss", stats.defeatedSecretBoss)
             .putBoolean("has_ad_skip_pass", stats.hasAdSkipPass)
+            .putInt("sugoroku_dice", stats.sugorokuDice)
+            .putInt("sugoroku_pos", stats.sugorokuPos)
+            .putInt("sugoroku_laps", stats.sugorokuLaps)
 
         stats.weaponUpgrades.forEach { (wId, lv) ->
             editor.putInt("upgrade_lv_$wId", lv.coerceIn(0, MAX_WEAPON_UPGRADE_LEVEL))
         }
         stats.companionIntimacy.forEach { (mId, value) ->
             editor.putInt("intimacy_$mId", value.coerceIn(0, MAX_INTIMACY))
+        }
+        stats.companionIntimacyPoints.forEach { (mId, pts) ->
+            editor.putInt("intimacy_pts_$mId", pts.coerceIn(0, INTIMACY_POINTS_PER_LEVEL - 1))
         }
         stats.weaponDuplicates.forEach { (wId, count) ->
             editor.putInt("dup_$wId", count.coerceAtLeast(0))

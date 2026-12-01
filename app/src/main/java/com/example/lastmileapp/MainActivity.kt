@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +59,7 @@ import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.rememberCameraPositionState
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -65,6 +67,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // assets/*.json からブレインロット・武器・ショップデータをロード
         MasterData.init(applicationContext)
+        SfxManager.init(applicationContext)
         // Google Maps SDK 初期化（カスタムマーカーアイコン用）
         MapsInitializer.initialize(applicationContext)
         // Google Mobile Ads (AdMob) 初期化＆リワード広告プリロード
@@ -107,6 +110,11 @@ fun LastMileAppScreen() {
     var showDexDialog by remember { mutableStateOf(false) }
     var showDebugDialog by remember { mutableStateOf(false) }
     var showArenaDialog by remember { mutableStateOf(false) }
+    var showSaveRouteDialog by remember { mutableStateOf(false) }
+    var showSugorokuDialog by remember { mutableStateOf(false) }
+    var canClaimDailyDice by remember { mutableStateOf(gameStorage.canClaimDailyAdDice()) }
+    var savedRoutes by remember { mutableStateOf(gameStorage.loadSavedRoutes()) }
+    var cooldownTick by remember { mutableStateOf(0L) }
     var bgmEnabled by remember { mutableStateOf(BgmManager.isEnabled(context)) }
     var activeBattle by remember { mutableStateOf<FieldSpawn?>(null) }
 
@@ -260,16 +268,34 @@ fun LastMileAppScreen() {
         }
     }
 
+    LaunchedEffect(activeBattle, showArenaDialog) {
+        BgmManager.setBattleMode(context, activeBattle != null || showArenaDialog)
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(15000L)
+            cooldownTick = System.currentTimeMillis()
+        }
+    }
+
     LaunchedEffect(currentLocation) {
         val movedFar = lastSpawnCenter?.let { distanceBetween(it, currentLocation) > 150f } ?: true
         if (fieldSpawns.isEmpty() || movedFar) {
             fieldSpawns = spawnNearbyBrainrots(currentLocation, 6)
             coinDrops = spawnNearbyCoins(currentLocation)
             lastSpawnCenter = currentLocation
+            // 初回起動時の自動スポーンでも探索記録を残し、直後の探索連打を抑止
+            if (gameStorage.getLastExploreRecord() == null) {
+                gameStorage.saveExploreRecord(currentLocation)
+                cooldownTick = System.currentTimeMillis()
+            }
         }
         val fetched = fetchNearbyHelloCycling(currentLocation.latitude, currentLocation.longitude)
         stations = fetched
-        statusText = "ブレインウォーク｜敵 ${fieldSpawns.size}体 / 🪙 ${coinDrops.size}個 / 🚲 ${fetched.size}件"
+        if (!statusText.startsWith("⏳")) {
+            statusText = "ブレインウォーク｜敵 ${fieldSpawns.size}体 / 🪙 ${coinDrops.size}個 / 🚲 ${fetched.size}件"
+        }
     }
 
     // 現在地または目的地が更新されたらカメラをスムーズに移動
@@ -355,7 +381,7 @@ fun LastMileAppScreen() {
                             )
                         }
                         Text(
-                            text = "${playerStats.dexTitle}｜移動:${(playerStats.totalDistanceMeters / 1000f).let { "%.2f".format(it) }}km / ${playerStats.totalSteps}歩｜図鑑:${playerStats.caughtMonsterIds.size}/${MasterData.brainrots.size}(${playerStats.dexCompletionPercent}%)",
+                            text = "${playerStats.dexTitle}｜移動:${(playerStats.totalDistanceMeters / 1000f).let { "%.2f".format(it) }}km / ${playerStats.totalSteps}歩｜図鑑:${playerStats.normalCaughtCount}/${MasterData.brainrots.size}(${playerStats.dexCompletionPercent}%)",
                             fontSize = 10.sp,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
@@ -455,6 +481,7 @@ fun LastMileAppScreen() {
                                 coinDrops = newCoins
                                 lastSpawnCenter = targetLoc
                                 gameStorage.saveExploreRecord(targetLoc)
+                                cooldownTick = System.currentTimeMillis()
                                 playerStats = gameStorage.consumeExplorationBuffs()
 
                                 val effectNotes = mutableListOf<String>()
@@ -490,10 +517,24 @@ fun LastMileAppScreen() {
                                 executeExplore(currentLocation)
                             }
                         },
-                        modifier = Modifier.weight(0.9f),
+                        modifier = Modifier.weight(0.95f),
                         contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)
                     ) {
-                        Text("🔄探索", fontSize = 11.sp)
+                        val hasExploreItemNow = playerStats.nextUncaughtRadar || playerStats.nextRareIncense || playerStats.nextHabitatFilter != null
+                        val remainMinNow = remember(currentLocation, cooldownTick, playerStats.hasAdSkipPass, hasExploreItemNow) {
+                            if (hasExploreItemNow) return@remember 0L
+                            val lastRec = gameStorage.getLastExploreRecord() ?: return@remember 0L
+                            val cdMs = if (playerStats.hasAdSkipPass) 30 * 60 * 1000L else 60 * 60 * 1000L
+                            val dist = distanceBetween(lastRec.first, currentLocation)
+                            val elapsed = System.currentTimeMillis() - lastRec.second
+                            if (dist < 100f && elapsed < cdMs) {
+                                ((cdMs - elapsed) / 60000L) + 1L
+                            } else 0L
+                        }
+                        Text(
+                            text = if (remainMinNow > 0L) "⏳${remainMinNow}分" else "🔄探索",
+                            fontSize = 10.sp
+                        )
                     }
                 }
             }
@@ -518,6 +559,25 @@ fun LastMileAppScreen() {
                     fontSize = 11.sp,
                     modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
+                    color = Color(0xFFF3E8FF),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .border(1.dp, Color(0xFF7C3AED), RoundedCornerShape(12.dp))
+                        .clickable {
+                            canClaimDailyDice = gameStorage.canClaimDailyAdDice()
+                            showSugorokuDialog = true
+                        }
+                ) {
+                    Text(
+                        text = "🎲${playerStats.sugorokuDice}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF6D28D9),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.width(4.dp))
                 Surface(
                     color = if (bgmEnabled) Color(0xFFDBEAFE) else Color(0xFFE5E7EB),
@@ -589,6 +649,56 @@ fun LastMileAppScreen() {
             }
         }
 
+        // いつもの経路（ワンアクション目的地設定バー）
+        if (savedRoutes.isNotEmpty()) {
+            Surface(
+                color = Color(0xFFFFFBEB),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .zIndex(2f)
+            ) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Text("⭐いつもの経路:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                    }
+                    items(savedRoutes) { route ->
+                        val isSelected = destination?.let {
+                            distanceBetween(it, LatLng(route.lat, route.lon)) < 15f
+                        } ?: false
+                        Surface(
+                            color = if (isSelected) Color(0xFFFDE68A) else Color.White,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .border(
+                                    1.dp,
+                                    if (isSelected) Color(0xFFD97706) else Color(0xFFF59E0B),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    destination = LatLng(route.lat, route.lon)
+                                    statusText = "📍 「${route.name}」を目的地に設定しました！"
+                                }
+                        ) {
+                            Text(
+                                text = "📍${route.name}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF92400E),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Googleマップエリア
         Box(
             modifier = Modifier
@@ -640,6 +750,7 @@ fun LastMileAppScreen() {
                             anchor = Offset(0.5f, 0.5f),
                             icon = coinIcon,
                             onClick = {
+                                SfxManager.playCoin()
                                 playerStats = gameStorage.addCoins(drop.amount)
                                 coinDrops = coinDrops.filter { it.dropId != drop.dropId }
                                 statusText = "🪙 フィールドのコイン（+${drop.amount}🪙）を拾った！"
@@ -726,8 +837,17 @@ fun LastMileAppScreen() {
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
-                        TextButton(onClick = { destination = null }) {
-                            Text("閉じる")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(
+                                onClick = { showSaveRouteDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("⭐経路登録", fontSize = 11.sp)
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            TextButton(onClick = { destination = null }) {
+                                Text("閉じる")
+                            }
                         }
                     }
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -763,6 +883,21 @@ fun LastMileAppScreen() {
                 }
             }
         }
+    }
+
+    if (showSaveRouteDialog && destination != null) {
+        SaveRouteDialog(
+            savedRoutes = savedRoutes,
+            onSave = { slot, name ->
+                savedRoutes = gameStorage.saveRoute(slot, name, destination!!)
+                statusText = "⭐ いつもの経路「$name」を登録しました！"
+            },
+            onDelete = { slot ->
+                savedRoutes = gameStorage.deleteRoute(slot)
+                statusText = "🗑️ 登録経路を削除しました"
+            },
+            onDismiss = { showSaveRouteDialog = false }
+        )
     }
 
     if (showGachaDialog) {
@@ -873,6 +1008,7 @@ fun LastMileAppScreen() {
             caughtIds = playerStats.caughtMonsterIds,
             companionId = playerStats.companionMonsterId,
             intimacyMap = playerStats.companionIntimacy,
+            intimacyPointsMap = playerStats.companionIntimacyPoints,
             defeatedSecretBoss = playerStats.defeatedSecretBoss,
             onSetCompanion = { mId ->
                 playerStats = gameStorage.setCompanion(mId)
@@ -892,6 +1028,46 @@ fun LastMileAppScreen() {
                 )
             },
             onDismiss = { showDexDialog = false }
+        )
+    }
+
+    if (showSugorokuDialog) {
+        SugorokuEventDialog(
+            stats = playerStats,
+            canClaimDailyAdDice = canClaimDailyDice,
+            onRollResult = { roll ->
+                val res = gameStorage.rollSugoroku(roll)
+                if (res != null) {
+                    playerStats = res.first
+                    statusText = if (res.third) {
+                        "🌟 お散歩すごろくゴール！EXキャラ＆報酬ゲット！"
+                    } else {
+                        "🎲 すごろく ${res.first.sugorokuPos}/${SUGOROKU_GOAL_POS}マス目！"
+                    }
+                    Pair(res.second, res.third)
+                } else null
+            },
+            onClaimDailyAdDice = { onResult ->
+                if (playerStats.hasAdSkipPass) {
+                    playerStats = gameStorage.claimDailyAdDice()
+                    canClaimDailyDice = false
+                    onResult("👑 パス特典で今日のボーナスサイコロ +1個 を獲得！")
+                } else {
+                    RewardedAdManager.showAd(
+                        activity = context as? Activity,
+                        onRewardEarned = {
+                            playerStats = gameStorage.claimDailyAdDice()
+                            canClaimDailyDice = false
+                            onResult("🎬 動画視聴完了！今日のボーナスサイコロ +1個 を獲得！")
+                        },
+                        onUnavailable = { errMsg ->
+                            onResult(errMsg)
+                        }
+                    )
+                }
+            },
+            onOpenDex = { showDexDialog = true },
+            onDismiss = { showSugorokuDialog = false }
         )
     }
 
@@ -947,11 +1123,13 @@ fun LastMileAppScreen() {
             onSetCompanionIntimacy = { v -> playerStats = gameStorage.debugSetCompanionIntimacy(v) },
             onResetCooldown = {
                 gameStorage.debugResetExploreCooldown()
+                cooldownTick = System.currentTimeMillis()
                 statusText = "🛠️ 探索クールダウンを解除しました"
             },
             onUnlockAllDex = { playerStats = gameStorage.debugUnlockAllDex() },
             onUnlockAllWeapons = { playerStats = gameStorage.debugUnlockAllWeapons() },
             onToggleAdSkipPass = { playerStats = gameStorage.setAdSkipPass(!playerStats.hasAdSkipPass) },
+            onAddSugorokuDice = { d -> playerStats = gameStorage.debugAddSugorokuDice(d) },
             onResetAllData = {
                 playerStats = gameStorage.debugResetAllData()
                 statusText = "🛠️ セーブデータを初期化しました"
