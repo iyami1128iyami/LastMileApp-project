@@ -2666,6 +2666,7 @@ fun BattleDialog(
     )
 }
 
+@Composable
 fun DebugModeDialog(
     stats: PlayerStats,
     onSetLevel: (Int) -> Unit,
