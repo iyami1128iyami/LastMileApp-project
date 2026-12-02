@@ -16,6 +16,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -137,6 +142,21 @@ fun LastMileAppScreen() {
     var fieldSpawns by remember { mutableStateOf<List<FieldSpawn>>(emptyList()) }
     var coinDrops by remember { mutableStateOf<List<CoinDrop>>(emptyList()) }
     var statusText by remember { mutableStateOf("ブレインロットをタップでバトル！長押しで目的地を設定") }
+    var toastBannerText by remember { mutableStateOf<String?>("ブレインロットをタップでバトル！長押しで目的地を設定") }
+    var toastBannerTick by remember { mutableStateOf(0) }
+
+    fun statusText = msg: String) {
+        statusText = msg
+        toastBannerText = msg
+        toastBannerTick += 1
+    }
+
+    LaunchedEffect(toastBannerTick) {
+        if (toastBannerText != null) {
+            delay(3800L)
+            toastBannerText = null
+        }
+    }
 
     val cameraPositionState = rememberCameraPositionState {
         position = CameraPosition.fromLatLngZoom(currentLocation, 15.8f)
@@ -448,37 +468,54 @@ fun LastMileAppScreen() {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Button(
                         onClick = { showGachaDialog = true },
                         modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
                     ) {
-                        Text("⚔️ガチャ", fontSize = 10.sp)
+                        Text("⚔️ガチャ", fontSize = 9.5.sp, maxLines = 1, softWrap = false)
                     }
                     Button(
                         onClick = { showShopDialog = true },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.85f),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
                         contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
                     ) {
-                        Text("🛒店", fontSize = 10.sp)
-                    }
-                    Button(
-                        onClick = { showDexDialog = true },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
-                    ) {
-                        Text("📖図鑑", fontSize = 10.sp)
+                        Text("🛒店", fontSize = 9.5.sp, maxLines = 1, softWrap = false)
                     }
                     Button(
                         onClick = { showArenaDialog = true },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(0.95f),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
                         contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
                     ) {
-                        Text("🏆対戦", fontSize = 10.sp)
+                        Text("🏆対戦", fontSize = 9.5.sp, maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = {
+                            canClaimDailyDice = gameStorage.canClaimDailyAdDice()
+                            showSugorokuDialog = true
+                        },
+                        modifier = Modifier.weight(1.05f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                        contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
+                    ) {
+                        Text("🎲${playerStats.sugorokuDice}", fontSize = 9.5.sp, maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = {
+                            eventIdeas = gameStorage.loadUserEventIdeas()
+                            votedIdeaIds = gameStorage.getVotedIdeaIds()
+                            hasClaimedSubmitBonus = gameStorage.hasClaimedEventSubmitBonus()
+                            showUserEventDialog = true
+                        },
+                        modifier = Modifier.weight(0.95f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDB2777)),
+                        contentPadding = PaddingValues(horizontal = 1.dp, vertical = 4.dp)
+                    ) {
+                        Text("🗳️企画", fontSize = 9.5.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
                         onClick = {
@@ -572,137 +609,9 @@ fun LastMileAppScreen() {
                         }
                         Text(
                             text = if (remainMinNow > 0L) "⏳${remainMinNow}分" else "🔄探索",
-                            fontSize = 10.sp
-                        )
-                    }
-                }
-            }
-        }
-
-        // サブステータス ＋ 取得済みスキップ切替
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .zIndex(2f)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = statusText,
-                    fontSize = 11.sp,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Surface(
-                    color = Color(0xFFF3E8FF),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .border(1.dp, Color(0xFF7C3AED), RoundedCornerShape(12.dp))
-                        .clickable {
-                            canClaimDailyDice = gameStorage.canClaimDailyAdDice()
-                            showSugorokuDialog = true
-                        }
-                ) {
-                    Text(
-                        text = "🎲${playerStats.sugorokuDice}",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF6D28D9),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Surface(
-                    color = Color(0xFFFCE7F3),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .border(1.dp, Color(0xFFDB2777), RoundedCornerShape(12.dp))
-                        .clickable {
-                            eventIdeas = gameStorage.loadUserEventIdeas()
-                            votedIdeaIds = gameStorage.getVotedIdeaIds()
-                            hasClaimedSubmitBonus = gameStorage.hasClaimedEventSubmitBonus()
-                            showUserEventDialog = true
-                        }
-                ) {
-                    Text(
-                        text = "🗳️企画",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFBE185D),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Surface(
-                    color = if (bgmEnabled) Color(0xFFDBEAFE) else Color(0xFFE5E7EB),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .border(
-                            1.dp,
-                            if (bgmEnabled) Color(0xFF2563EB) else Color.Gray,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable {
-                            bgmEnabled = BgmManager.toggle(context)
-                            statusText = if (bgmEnabled) "🔊 BGMをONにしました" else "🔇 BGMをOFFにしました"
-                        }
-                ) {
-                    Text(
-                        text = if (bgmEnabled) "🔊BGM" else "🔇BGM",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (bgmEnabled) Color(0xFF1D4ED8) else Color.DarkGray,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(4.dp))
-                Surface(
-                    color = if (playerStats.skipCaughtBattle) Color(0xFFDCFCE7) else Color(0xFFE5E7EB),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .border(
-                            1.dp,
-                            if (playerStats.skipCaughtBattle) Color(0xFF16A34A) else Color.Gray,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable {
-                            playerStats = gameStorage.toggleSkipCaughtBattle()
-                            statusText = if (playerStats.skipCaughtBattle) {
-                                "⚡ 取得済みスキップON（捕獲済みキャラはタップで即決着）"
-                            } else {
-                                "取得済みスキップOFF（通常バトル）"
-                            }
-                        }
-                ) {
-                    Text(
-                        text = if (playerStats.skipCaughtBattle) "⚡既得スキップ:ON" else "既得スキップ:OFF",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (playerStats.skipCaughtBattle) Color(0xFF15803D) else Color.DarkGray,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-                if (DEBUG_MODE_ENABLED) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Surface(
-                        color = Color(0xFFFEE2E2),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .border(1.dp, Color(0xFFDC2626), RoundedCornerShape(12.dp))
-                            .clickable { showDebugDialog = true }
-                    ) {
-                        Text(
-                            text = "🛠️DBG",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFB91C1C),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            fontSize = 9.5.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -920,6 +829,46 @@ fun LastMileAppScreen() {
                 }
             }
 
+            // マップ下部オーバーレイ：トースト風フローティングメッセージ（タップで閉じる / 約3.8秒で自動消去）
+            AnimatedVisibility(
+                visible = isToastVisible && !toastBannerText.isNullOrBlank(),
+                enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+                exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 18.dp)
+            ) {
+                Surface(
+                    color = Color(0xE6111827),
+                    shadowElevation = 6.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                        .clickable { isToastVisible = false }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = toastBannerText ?: "",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "✕",
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
             // マップ右上オーバーレイ：自転車・バス表示切替 ＋ このエリアを再読込 ＋ 現在地へ戻る
             Column(
                 modifier = Modifier
@@ -1114,6 +1063,22 @@ fun LastMileAppScreen() {
     if (showPlayerMenuDialog) {
         PlayerMenuDialog(
             stats = playerStats,
+            bgmEnabled = bgmEnabled,
+            onToggleBgm = {
+                bgmEnabled = BgmManager.toggle(context)
+                statusText = if (bgmEnabled) "🔊 BGMをONにしました" else "🔇 BGMをOFFにしました"
+                bgmEnabled
+            },
+            onToggleSkipCaught = {
+                playerStats = gameStorage.toggleSkipCaughtBattle()
+                statusText = if (playerStats.skipCaughtBattle) {
+                    "⚡ 取得済みスキップON（捕獲済みキャラはタップで即決着）"
+                } else {
+                    "取得済みスキップOFF（通常バトル）"
+                }
+                playerStats.skipCaughtBattle
+            },
+            onOpenDebug = { showDebugDialog = true },
             onSetCompanion = { mId ->
                 playerStats = gameStorage.setCompanion(mId)
                 val comp = playerStats.companionMonster

@@ -414,6 +414,10 @@ fun UserEventDialog(
 @Composable
 fun PlayerMenuDialog(
     stats: PlayerStats,
+    bgmEnabled: Boolean,
+    onToggleBgm: () -> Boolean,
+    onToggleSkipCaught: () -> Boolean,
+    onOpenDebug: () -> Unit,
     onSetCompanion: (String?) -> Unit,
     onEquipWeapon: (String) -> Unit,
     onUpgradeWithDuplicate: (String) -> String?,
@@ -453,6 +457,13 @@ fun PlayerMenuDialog(
         }
     }
 
+    LaunchedEffect(feedbackMsg, failedRetryWeaponId) {
+        if (feedbackMsg != null && failedRetryWeaponId == null) {
+            delay(3500L)
+            feedbackMsg = null
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -462,21 +473,30 @@ fun PlayerMenuDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🎒 冒険者メニュー", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("Lv.${stats.level} / 🪙${stats.coins}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                    Text("🎒 冒険者メニュー", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenDex()
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("📖 図鑑 (${stats.normalCaughtCount}/${MasterData.brainrots.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
                 Text(
-                    text = "称号: ${stats.dexTitle}",
+                    text = "Lv.${stats.level} / 🪙${stats.coins}｜称号: ${stats.dexTitle}",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF7C3AED)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
+                LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf("お供", "装備", "称号", "アイテム").forEach { tab ->
+                    items(listOf("お供", "装備", "称号", "アイテム", "設定")) { tab ->
                         FilterChip(
                             selected = selectedTab == tab,
                             onClick = {
@@ -522,6 +542,7 @@ fun PlayerMenuDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(1.5.dp, borderCol, RoundedCornerShape(10.dp))
+                                .clickable { feedbackMsg = null; failedRetryWeaponId = null }
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
                                 Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textCol)
@@ -895,6 +916,81 @@ fun PlayerMenuDialog(
                             }
                         }
                     }
+
+                    "設定" -> {
+                        var localBgm by remember { mutableStateOf(bgmEnabled) }
+                        var localSkip by remember { mutableStateOf(stats.skipCaughtBattle) }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // BGM ON/OFF
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFF8FAFC), RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color.LightGray, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        localBgm = onToggleBgm()
+                                        feedbackMsg = if (localBgm) "🔊 BGMをONにしました" else "🔇 BGMをOFFにしました"
+                                    }
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("🔊 フィールド・バトルBGM", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text("探索中とバトル中の音楽再生を切り替えます", fontSize = 10.sp, color = Color.Gray)
+                                }
+                                Switch(
+                                    checked = localBgm,
+                                    onCheckedChange = {
+                                        localBgm = onToggleBgm()
+                                        feedbackMsg = if (localBgm) "🔊 BGMをONにしました" else "🔇 BGMをOFFにしました"
+                                    }
+                                )
+                            }
+
+                            // 既得スキップ ON/OFF
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFF8FAFC), RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color.LightGray, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        localSkip = onToggleSkipCaught()
+                                        feedbackMsg = if (localSkip) "⚡ 既得スキップをONにしました" else "既得スキップをOFFにしました"
+                                    }
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("⚡ 取得済みスキップ", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text("図鑑登録済みキャラはタップで即決着します", fontSize = 10.sp, color = Color.Gray)
+                                }
+                                Switch(
+                                    checked = localSkip,
+                                    onCheckedChange = {
+                                        localSkip = onToggleSkipCaught()
+                                        feedbackMsg = if (localSkip) "⚡ 既得スキップをONにしました" else "既得スキップをOFFにしました"
+                                    }
+                                )
+                            }
+
+                            // デバッグモードボタン
+                            if (DEBUG_MODE_ENABLED) {
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenDebug()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("🛠️ デバッグモードを開く", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -992,6 +1088,13 @@ fun ItemShopDialog(
         }
     }
 
+    LaunchedEffect(feedbackMessage, failedRetryWeaponId) {
+        if (feedbackMessage != null && failedRetryWeaponId == null) {
+            delay(3500L)
+            feedbackMessage = null
+        }
+    }
+
     val filteredItems = remember(selectedCategory) {
         if (selectedCategory == "すべて") MasterData.shopItems else MasterData.shopItems.filter { it.category == selectedCategory }
     }
@@ -1052,6 +1155,7 @@ fun ItemShopDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(1.5.dp, borderCol, RoundedCornerShape(10.dp))
+                                .clickable { feedbackMessage = null; failedRetryWeaponId = null }
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
                                 Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textCol)
@@ -1265,6 +1369,13 @@ fun WeaponGachaDialog(
         }
     }
 
+    LaunchedEffect(upgradeFeedback, failedRetryWeaponId) {
+        if (upgradeFeedback != null && failedRetryWeaponId == null) {
+            delay(3500L)
+            upgradeFeedback = null
+        }
+    }
+
     fun highestRarityOf(list: List<Weapon>): String = when {
         list.any { it.rarity == "SSR" } -> "SSR"
         list.any { it.rarity == "SR" }  -> "SR"
@@ -1314,6 +1425,8 @@ fun WeaponGachaDialog(
                         onClick = {
                             val res = onPullGacha()
                             if (res != null) {
+                                upgradeFeedback = null
+                                failedRetryWeaponId = null
                                 lastPulledList = emptyList()
                                 pendingPulledList = listOf(res)
                                 isRolling = true
@@ -1329,6 +1442,8 @@ fun WeaponGachaDialog(
                         onClick = {
                             val res = onPullGacha10()
                             if (res != null) {
+                                upgradeFeedback = null
+                                failedRetryWeaponId = null
                                 lastPulledList = emptyList()
                                 pendingPulledList = res
                                 isRolling = true
@@ -1543,6 +1658,7 @@ fun WeaponGachaDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .border(1.5.dp, borderCol, RoundedCornerShape(10.dp))
+                                .clickable { upgradeFeedback = null; failedRetryWeaponId = null }
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
                                 Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textCol)
@@ -3514,16 +3630,31 @@ fun SugorokuEventDialog(
             Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🎲 お散歩すごろく（全20マス一周）", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "🎲 ${stats.sugorokuDice}個",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF7C3AED)
+                        text = "🎲 お散歩すごろく（全20マス）",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        color = Color(0xFFF3E8FF),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.border(1.dp, Color(0xFF7C3AED), RoundedCornerShape(8.dp))
+                    ) {
+                        Text(
+                            text = "🎲 ${stats.sugorokuDice}個",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF6D28D9),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 Text(
                     text = "周回報酬: ${EX_EVENT_MONSTER.emoji}[EX] ${EX_EVENT_MONSTER.name}（現在 ${stats.sugorokuLaps}周達成 / 余り歩数繰越）",
@@ -3707,12 +3838,15 @@ fun SugorokuEventDialog(
                     },
                     enabled = stats.sugorokuDice > 0 && !isRolling,
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (stats.sugorokuDice > 0) "🎲 ルーレットを回す (残${stats.sugorokuDice}個)" else "🎲 サイコロがありません（歩いて貯めよう！）",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        text = if (stats.sugorokuDice > 0) "🎲 ルーレットを回す (残${stats.sugorokuDice}個)" else "🎲 サイコロ不足（歩いて貯めよう！）",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center
                     )
                 }
 
