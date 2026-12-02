@@ -38,27 +38,7 @@ object MonsterImageLoader {
         val key = "${monster.id}|${monster.image}"
         if (cache.containsKey(key)) return cache[key]
 
-        val candidates = mutableListOf<String>()
-        if (monster.image.isNotBlank()) {
-            candidates.add("images/${monster.image}")
-            candidates.add(monster.image)
-        }
-        candidates.add("images/${monster.id}.png")
-        candidates.add("images/${monster.id}.jpg")
-        candidates.add("images/${monster.id}.jpeg")
-        candidates.add("images/${monster.id}.webp")
-
-        var decoded: Bitmap? = null
-        for (path in candidates) {
-            try {
-                context.assets.open(path).use { stream ->
-                    decoded = BitmapFactory.decodeStream(stream)
-                }
-                if (decoded != null) break
-            } catch (_: Exception) {
-                // 画像が存在しない場合は次の拡張子候補へ
-            }
-        }
+        val decoded: Bitmap? = loadBrainrotBitmap(context, monster)
         cache[key] = decoded
         return decoded
     }
