@@ -1,5 +1,6 @@
 package com.example.lastmileapp
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Canvas
@@ -19,6 +21,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -2237,135 +2242,76 @@ fun BrainrotDexDialog(
     }
 }
 
+private fun loadBattlePixelSprite(context: android.content.Context, monster: BrainrotMonster): android.graphics.Bitmap? {
+    val cleanId = monster.id.trim()
+    val paddedId = if (cleanId.startsWith("br_")) {
+        val num = cleanId.removePrefix("br_").toIntOrNull()
+        if (num != null) "br_${num.toString().padStart(2, '0')}" else cleanId
+    } else {
+        cleanId
+    }
+    val candidates = listOf(
+        "battle_sprites/${cleanId}.png",
+        "battle_sprites/${paddedId}.png"
+    ).distinct()
+
+    for (path in candidates) {
+        runCatching {
+            context.assets.open(path).use { input ->
+                val bmp = android.graphics.BitmapFactory.decodeStream(input)
+                if (bmp != null) return bmp
+            }
+        }
+    }
+    return null
+}
+
 @Composable
 private fun PixelMonsterCanvas(monster: BrainrotMonster, isHitFlash: Boolean, modifier: Modifier = Modifier) {
-    // 16x16 レトロRPG風ドット絵スプライトをキャラの属性・モチーフに応じて自動描画
+    val context = LocalContext.current
+    val spriteBitmap = remember(monster.id) {
+        loadBattlePixelSprite(context, monster)
+    }
+
+    if (spriteBitmap != null) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Image(
+                bitmap = spriteBitmap.asImageBitmap(),
+                contentDescription = monster.name,
+                filterQuality = FilterQuality.None,
+                colorFilter = if (isHitFlash) ColorFilter.tint(Color.White) else null,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
+    // フォールバック：スプライト未配置時の16x16ドット絵描画
     val primaryColor = rarityColorCompose(monster.rarity)
     val subColor = when (monster.habitat) {
         "街" -> Color(0xFFF59E0B)
         "ジャングル" -> Color(0xFF10B981)
         else -> Color(0xFFA855F7)
     }
-    val spriteType = when {
-        monster.id.contains("boss") || monster.no == 67 -> "BOSS"
-        monster.motif.contains("サメ") || monster.motif.contains("シャチ") || monster.motif.contains("イルカ") || monster.motif.contains("クジラ") -> "SHARK"
-        monster.motif.contains("カップ") || monster.motif.contains("カプチーノ") || monster.motif.contains("エスプレッソ") || monster.motif.contains("トイレ") -> "CUP"
-        monster.motif.contains("サフール") || monster.motif.contains("丸太") || monster.motif.contains("サボテン") -> "LOG"
-        monster.motif.contains("ワニ") || monster.motif.contains("ドラゴン") || monster.motif.contains("恐竜") -> "DRAGON"
-        else -> "BEAST"
-    }
-
-    val pattern = remember(spriteType) {
-        when (spriteType) {
-            "BOSS" -> listOf(
-                "....PPPPPPPP....",
-                "..PPYYYYYYYYPP..",
-                ".PPYYWWPPWWYYPP.",
-                ".PYYYKKPPKKYYYP.",
-                "PPYYYYYYYYYYYYPP",
-                "PPYYPPPPPPPPYYPP",
-                ".PPYYYYYYYYYYPP.",
-                "..PPPPYYYYPPPP..",
-                ".BBBBBBBBBBBBBB.",
-                "BBYYBBBBBBBBYYBB",
-                "BB..BBBBBBBB..BB",
-                "....BBBBBBBB....",
-                "...BBB....BBB...",
-                "..BBBB....BBBB..",
-                ".YYYYY....YYYYY.",
-                "................"
-            )
-            "SHARK" -> listOf(
-                ".......BB.......",
-                "......BBBB......",
-                "....BBBBBBBB....",
-                "..BBBBBBBBBBBB..",
-                ".BBBBWWBBBBBBBB.",
-                "BBBBBWKBBBBBBBBB",
-                "BBBBBBBBBBBBBBBB",
-                "BBBBWWWWWWWWBBBB",
-                ".BBBBWW..WWBBBB.",
-                "..BBBBBBBBBBBB..",
-                "...BBB.BB.BBB...",
-                "...BBB.BB.BBB...",
-                "..WWWW.WW.WWWW..",
-                ".WWWWWWWWWWWWWW.",
-                "................",
-                "................"
-            )
-            "CUP" -> listOf(
-                ".....WWWWWW.....",
-                "....WWWWWWWW....",
-                "...BBBBBBBBBB...",
-                "..BBBBBBBBBBBB..",
-                "..BBWWBBBBWWBB..",
-                "..BBWKBBBBWKBB..",
-                "..BBBBBBBBBBBB..",
-                "..BBBBWWWWBBBB..",
-                "...BBBBBBBBBB...",
-                "....BBBBBBBB....",
-                ".....PPPPPP.....",
-                "....PPPPPPPP....",
-                "...PPPPPPPPPP...",
-                "....SS....SS....",
-                "...WWW....WWW...",
-                "................"
-            )
-            "LOG" -> listOf(
-                "....BBBBBBBB....",
-                "...BBBBBBBBBB...",
-                "...BBBBBBBBBB...",
-                "...BBWWBBWWBB...",
-                "...BBWKBBWKBB...",
-                "...BBBBBBBBBB...",
-                ".BBBBWWWWWWBBBB.",
-                "BB.BBBBBBBBBB.BB",
-                "BB.BBBBBBBBBB.BB",
-                "...BBBBBBBBBB...",
-                "...BBBBBBBBBB...",
-                "....BBBBBBBB....",
-                "....BB....BB....",
-                "...WWW....WWW...",
-                "..YYYY....YYYY..",
-                "................"
-            )
-            "DRAGON" -> listOf(
-                ".PP..........PP.",
-                "PPP..BBBBBB..PPP",
-                "PPP.BBBBBBBB.PPP",
-                ".PP.BBWWBBWW.PP.",
-                "..P.BBWKBBWK.P..",
-                "....BBBBBBBB....",
-                "...BBBBWWWWBB...",
-                "..BBBBBBBBBBBB..",
-                ".BBBBPPPPPPBBBB.",
-                ".BBBBBBBBBBBBBB.",
-                "..BBBBBBBBBBBB..",
-                "...BBBB..BBBB...",
-                "...BBB....BBB...",
-                "..YYYY....YYYY..",
-                "................",
-                "................"
-            )
-            else -> listOf(
-                "...BB......BB...",
-                "..BBBB....BBBB..",
-                "..BBBBBBBBBBBB..",
-                ".BBBBBBBBBBBBBB.",
-                ".BBBWWBBBBWWBBB.",
-                ".BBBWKBBBBWKBBB.",
-                ".BBBBBBBBBBBBBB.",
-                "..BBBBWWWWBBBB..",
-                "...BBBBBBBBBB...",
-                "..BBBBPPPPBBBB..",
-                "..BBBBPPPPBBBB..",
-                "...BBBBBBBBBB...",
-                "...BBB....BBB...",
-                "..BBBB....BBBB..",
-                ".YYYYY....YYYYY.",
-                "................"
-            )
-        }
+    val pattern = remember {
+        listOf(
+            "...BB......BB...",
+            "..BBBB....BBBB..",
+            "..BBBBBBBBBBBB..",
+            ".BBBBBBBBBBBBBB.",
+            ".BBBWWBBBBWWBBB.",
+            ".BBBWKBBBBWKBBB.",
+            ".BBBBBBBBBBBBBB.",
+            "..BBBBWWWWBBBB..",
+            "...BBBBBBBBBB...",
+            "..BBBBPPPPBBBB..",
+            "..BBBBPPPPBBBB..",
+            "...BBBBBBBBBB...",
+            "...BBB....BBB...",
+            "..BBBB....BBBB..",
+            ".YYYYY....YYYYY.",
+            "................"
+        )
     }
 
     Canvas(modifier = modifier) {
@@ -2384,7 +2330,6 @@ private fun PixelMonsterCanvas(monster: BrainrotMonster, isHitFlash: Boolean, mo
                     'W' -> Color.White
                     'K' -> Color(0xFF111827)
                     'Y' -> Color(0xFFFACC15)
-                    'S' -> Color(0xFFFDE68A)
                     else -> primaryColor
                 }
                 val finalCol = if (isHitFlash) Color.White else baseCol
