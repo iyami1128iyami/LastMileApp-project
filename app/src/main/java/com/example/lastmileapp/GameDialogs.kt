@@ -2122,7 +2122,6 @@ fun BrainrotDexDialog(
 }
 
 @Composable
-@Composable
 private fun PixelMonsterCanvas(monster: BrainrotMonster, isHitFlash: Boolean, modifier: Modifier = Modifier) {
     // 16x16 レトロRPG風ドット絵スプライトをキャラの属性・モチーフに応じて自動描画
     val primaryColor = rarityColorCompose(monster.rarity)
@@ -2296,8 +2295,7 @@ fun BattleDialog(
     var monsterHp by remember { mutableStateOf(monster.maxHp) }
     var isAtkBoosted by remember { mutableStateOf(false) }
     var isEnemyStunned by remember { mutableStateOf(false) }
-    var battleLog by remember { mutableStateOf("▶ ${monster.name} が あらわれた！
-コマンドを えらんでください。") }
+    var battleLog by remember { mutableStateOf("▶ ${monster.name} が あらわれた！\nコマンドを えらんでください。") }
     var battleState by remember { mutableStateOf("FIGHTING") }
     var isAutoBattle by remember { mutableStateOf(false) }
     var hitFlashTick by remember { mutableStateOf(0) }
@@ -2333,9 +2331,7 @@ fun BattleDialog(
         if (nextMonsterHp <= 0) {
             val coinBase = (monster.rewardCoins * 0.6 * (1.0 + playerStats.companionCoinPercent / 100.0)).roundToInt().coerceAtLeast(1)
             val coinPreview = if (playerStats.xpBoostBattlesLeft > 0) "${coinBase * 2}G (2倍!)" else "${coinBase}G"
-            battleLog = "▶ ${playerStats.equippedWeapon.name}の こうげき！ ${dmg}の ダメージ！
-▶ ${monster.name}を たおした！
-▶ ${coinPreview}と ずかんデータを てにいれた！"
+            battleLog = "▶ ${playerStats.equippedWeapon.name}の こうげき！ ${dmg}の ダメージ！\n▶ ${monster.name}を たおした！\n▶ ${coinPreview}と ずかんデータを てにいれた！"
             battleState = "WIN"
             SfxManager.playVictory()
             return
@@ -2349,8 +2345,7 @@ fun BattleDialog(
 
         if (isEnemyStunned) {
             isEnemyStunned = false
-            battleLog = "$attackText
-▶ ${monster.name}は しびれて うごけない！"
+            battleLog = "$attackText\n▶ ${monster.name}は しびれて うごけない！"
             return
         }
 
@@ -2359,20 +2354,15 @@ fun BattleDialog(
         playerHp = nextPlayerHp
 
         if (nextPlayerHp <= 0) {
-            battleLog = "$attackText
-▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージ！
-▶ あなたは ちからつきた……"
+            battleLog = "$attackText\n▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージ！\n▶ あなたは ちからつきた……"
             battleState = "LOSE"
         } else if (playerStats.companionRegen > 0 && nextPlayerHp < playerStats.maxHp) {
             val healedHp = (nextPlayerHp + playerStats.companionRegen).coerceAtMost(playerStats.maxHp)
             playerHp = healedHp
             val compName = playerStats.companionMonster?.name ?: "おとも"
-            battleLog = "$attackText
-▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージ！
-▶ ${compName}の スキルで HPが ${playerStats.companionRegen} かいふく！"
+            battleLog = "$attackText\n▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージ！\n▶ ${compName}の スキルで HPが ${playerStats.companionRegen} かいふく！"
         } else {
-            battleLog = "$attackText
-▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージを うけた！"
+            battleLog = "$attackText\n▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージを うけた！"
         }
     }
 
@@ -2593,8 +2583,7 @@ fun BattleDialog(
                                 onClick = {
                                     onConsumeItem("potion")
                                     playerHp = playerStats.maxHp
-                                    battleLog = "▶ カプチーノかいふくやくを つかった！
-▶ HPが ぜんかいふく した！"
+                                    battleLog = "▶ カプチーノかいふくやくを つかった！\n▶ HPが ぜんかいふく した！"
                                 },
                                 enabled = playerStats.potionCount > 0 && playerHp < playerStats.maxHp,
                                 shape = RoundedCornerShape(6.dp),
@@ -2607,8 +2596,7 @@ fun BattleDialog(
                                 onClick = {
                                     onConsumeItem("tabasco")
                                     isAtkBoosted = true
-                                    battleLog = "▶ げきからタバスコを つかった！
-▶ こうげきりょくが 1.5ばいに あがった！"
+                                    battleLog = "▶ げきからタバスコを つかった！\n▶ こうげきりょくが 1.5ばいに あがった！"
                                 },
                                 enabled = playerStats.tabascoCount > 0 && !isAtkBoosted,
                                 shape = RoundedCornerShape(6.dp),
@@ -2621,8 +2609,7 @@ fun BattleDialog(
                                 onClick = {
                                     onConsumeItem("stun")
                                     isEnemyStunned = true
-                                    battleLog = "▶ スタン・ホットスポットを はなった！
-▶ てきの うごきを ふうじた！"
+                                    battleLog = "▶ スタン・ホットスポットを はなった！\n▶ てきの うごきを ふうじた！"
                                 },
                                 enabled = playerStats.stunCount > 0 && !isEnemyStunned,
                                 shape = RoundedCornerShape(6.dp),
