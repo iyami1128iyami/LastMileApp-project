@@ -143,19 +143,13 @@ fun LastMileAppScreen() {
     var coinDrops by remember { mutableStateOf<List<CoinDrop>>(emptyList()) }
     var statusText by remember { mutableStateOf("ブレインロットをタップでバトル！長押しで目的地を設定") }
     var toastBannerText by remember { mutableStateOf<String?>("ブレインロットをタップでバトル！長押しで目的地を設定") }
-    var toastBannerTick by remember { mutableStateOf(0) }
+    var isToastVisible by remember { mutableStateOf(true) }
 
-    fun statusText = msg: String) {
-        statusText = msg
-        toastBannerText = msg
-        toastBannerTick += 1
-    }
-
-    LaunchedEffect(toastBannerTick) {
-        if (toastBannerText != null) {
-            delay(3800L)
-            toastBannerText = null
-        }
+    LaunchedEffect(statusText) {
+        toastBannerText = statusText
+        isToastVisible = true
+        delay(3800L)
+        isToastVisible = false
     }
 
     val cameraPositionState = rememberCameraPositionState {
@@ -830,7 +824,7 @@ fun LastMileAppScreen() {
             }
 
             // マップ下部オーバーレイ：トースト風フローティングメッセージ（タップで閉じる / 約3.8秒で自動消去）
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = isToastVisible && !toastBannerText.isNullOrBlank(),
                 enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
                 exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
