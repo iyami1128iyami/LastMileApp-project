@@ -1011,8 +1011,7 @@ fun LastMileAppScreen() {
                                     )
                                     refreshTransitAround(currentLocation, announce = false)
                                 }
-                            },
-                        contentAlignment = Alignment.Center
+                            }
                     ) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
