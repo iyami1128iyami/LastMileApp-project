@@ -16,7 +16,7 @@
     "rewardXp": 30,
     "skillType": "ATK",
     "skillName": "夜明けの連打",
-    "image": "br_1.jpg"
+    "image": ""
   },
   {
     "id": "br_2",
@@ -35,7 +35,7 @@
     "rewardXp": 20,
     "skillType": "HP",
     "skillName": "砂漠の水分貯蔵",
-    "image": "br_2.jpg"
+    "image": ""
   },
   {
     "id": "br_3",
@@ -54,7 +54,7 @@
     "rewardXp": 30,
     "skillType": "ATK",
     "skillName": "カフェイン暗殺術",
-    "image": "br_3.jpg"
+    "image": ""
   },
   {
     "id": "br_4",
@@ -73,7 +73,7 @@
     "rewardXp": 12,
     "skillType": "XP",
     "skillName": "モーニングスチーム",
-    "image": "br_4.jpg"
+    "image": ""
   },
   {
     "id": "br_5",
@@ -92,7 +92,7 @@
     "rewardXp": 30,
     "skillType": "HP",
     "skillName": "ビタミンパンプアップ",
-    "image": "br_5.jpg"
+    "image": ""
   },
   {
     "id": "br_6",
@@ -111,7 +111,7 @@
     "rewardXp": 20,
     "skillType": "COIN",
     "skillName": "ギガおすそ分け",
-    "image": "br_6.jpg"
+    "image": ""
   },
   {
     "id": "br_7",
@@ -130,7 +130,7 @@
     "rewardXp": 20,
     "skillType": "REGEN",
     "skillName": "秘伝のブイヤベース",
-    "image": "br_7.jpg"
+    "image": ""
   },
   {
     "id": "br_8",
@@ -149,7 +149,7 @@
     "rewardXp": 12,
     "skillType": "COIN",
     "skillName": "大トロ招き猫",
-    "image": "br_8.jpg"
+    "image": ""
   },
   {
     "id": "br_9",
@@ -168,7 +168,7 @@
     "rewardXp": 12,
     "skillType": "ATK",
     "skillName": "ソルトスプラッシュ",
-    "image": "br_9.jpg"
+    "image": ""
   },
   {
     "id": "br_10",
@@ -187,7 +187,7 @@
     "rewardXp": 12,
     "skillType": "XP",
     "skillName": "ガリ勉ノート術",
-    "image": "br_10.jpg"
+    "image": ""
   },
   {
     "id": "br_11",
@@ -206,7 +206,7 @@
     "rewardXp": 50,
     "skillType": "ATK",
     "skillName": "トリプルステップ咬撃",
-    "image": "br_11.jpg"
+    "image": ""
   },
   {
     "id": "br_12",
@@ -225,7 +225,7 @@
     "rewardXp": 50,
     "skillType": "ATK",
     "skillName": "クロコダイル空爆",
-    "image": "br_12.jpg"
+    "image": ""
   },
   {
     "id": "br_13",
@@ -244,7 +244,7 @@
     "rewardXp": 20,
     "skillType": "XP",
     "skillName": "バナナスウィング",
-    "image": "br_13.jpg"
+    "image": ""
   },
   {
     "id": "br_14",
@@ -263,7 +263,7 @@
     "rewardXp": 30,
     "skillType": "HP",
     "skillName": "大樹の根張り",
-    "image": "br_14.jpg"
+    "image": ""
   },
   {
     "id": "br_15",
@@ -282,7 +282,7 @@
     "rewardXp": 20,
     "skillType": "COIN",
     "skillName": "フルスロットル跳躍",
-    "image": "br_15.jpg"
+    "image": ""
   },
   {
     "id": "br_16",
@@ -301,7 +301,7 @@
     "rewardXp": 20,
     "skillType": "REGEN",
     "skillName": "潮騒のリズム",
-    "image": "br_16.jpg"
+    "image": ""
   },
   {
     "id": "br_17",
@@ -320,7 +320,7 @@
     "rewardXp": 30,
     "skillType": "REGEN",
     "skillName": "急速チルド冷却",
-    "image": "br_17.jpg"
+    "image": ""
   },
   {
     "id": "br_18",
@@ -339,7 +339,7 @@
     "rewardXp": 50,
     "skillType": "COIN",
     "skillName": "サターン・ミルキーウェイ",
-    "image": "br_18.jpg"
+    "image": ""
   },
   {
     "id": "br_19",
@@ -358,7 +358,7 @@
     "rewardXp": 50,
     "skillType": "ATK",
     "skillName": "メルトダウン咆哮",
-    "image": "br_19.jpg"
+    "image": ""
   },
   {
     "id": "br_20",
@@ -377,7 +377,7 @@
     "rewardXp": 12,
     "skillType": "HP",
     "skillName": "スイートスマイル",
-    "image": "br_20.jpg"
+    "image": ""
   },
   {
     "id": "br_21",
