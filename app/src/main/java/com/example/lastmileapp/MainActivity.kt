@@ -60,6 +60,7 @@ import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -105,6 +106,7 @@ fun LastMileAppScreen() {
     val gameStorage = remember { GameStorage(context) }
 
     var playerStats by remember { mutableStateOf(gameStorage.recordLaunch()) }
+    var showPlayerMenuDialog by remember { mutableStateOf(false) }
     var showGachaDialog by remember { mutableStateOf(false) }
     var showShopDialog by remember { mutableStateOf(false) }
     var showDexDialog by remember { mutableStateOf(false) }
@@ -112,6 +114,10 @@ fun LastMileAppScreen() {
     var showArenaDialog by remember { mutableStateOf(false) }
     var showSaveRouteDialog by remember { mutableStateOf(false) }
     var showSugorokuDialog by remember { mutableStateOf(false) }
+    var showUserEventDialog by remember { mutableStateOf(false) }
+    var eventIdeas by remember { mutableStateOf(gameStorage.loadUserEventIdeas()) }
+    var votedIdeaIds by remember { mutableStateOf(gameStorage.getVotedIdeaIds()) }
+    var hasClaimedSubmitBonus by remember { mutableStateOf(gameStorage.hasClaimedEventSubmitBonus()) }
     var canClaimDailyDice by remember { mutableStateOf(gameStorage.canClaimDailyAdDice()) }
     var savedRoutes by remember { mutableStateOf(gameStorage.loadSavedRoutes()) }
     var cooldownTick by remember { mutableStateOf(0L) }
@@ -123,6 +129,11 @@ fun LastMileAppScreen() {
     var lastCenteredTarget by remember { mutableStateOf<LatLng?>(null) }
     var lastSpawnCenter by remember { mutableStateOf<LatLng?>(null) }
     var stations by remember { mutableStateOf<List<BikeStation>>(emptyList()) }
+    var busStops by remember { mutableStateOf<List<BusStop>>(emptyList()) }
+    var showBikeMarkers by remember { mutableStateOf(true) }
+    var showBusMarkers by remember { mutableStateOf(true) }
+    var isRefreshingTransit by remember { mutableStateOf(false) }
+    var lastTransitCenter by remember { mutableStateOf<LatLng?>(null) }
     var fieldSpawns by remember { mutableStateOf<List<FieldSpawn>>(emptyList()) }
     var coinDrops by remember { mutableStateOf<List<CoinDrop>>(emptyList()) }
     var statusText by remember { mutableStateOf("ブレインロットをタップでバトル！長押しで目的地を設定") }
@@ -279,6 +290,24 @@ fun LastMileAppScreen() {
         }
     }
 
+    suspend fun refreshTransitAround(center: LatLng, announce: Boolean = false) {
+        if (isRefreshingTransit) return
+        isRefreshingTransit = true
+        if (announce) statusText = "🔄 周辺の自転車ポート・バス停を検索中..."
+        try {
+            val fetchedBikes = fetchAllNearbyBikeStations(center.latitude, center.longitude)
+            val fetchedBuses = fetchNearbyBusStops(center.latitude, center.longitude)
+            stations = fetchedBikes
+            busStops = fetchedBuses
+            lastTransitCenter = center
+            if (announce || !statusText.startsWith("⏳")) {
+                statusText = "ブレインウォーク｜敵 ${fieldSpawns.size}体 / 🚲 ${fetchedBikes.size}件 / 🚌 ${fetchedBuses.size}件"
+            }
+        } finally {
+            isRefreshingTransit = false
+        }
+    }
+
     LaunchedEffect(currentLocation) {
         val movedFar = lastSpawnCenter?.let { distanceBetween(it, currentLocation) > 150f } ?: true
         if (fieldSpawns.isEmpty() || movedFar) {
@@ -291,10 +320,20 @@ fun LastMileAppScreen() {
                 cooldownTick = System.currentTimeMillis()
             }
         }
-        val fetched = fetchNearbyHelloCycling(currentLocation.latitude, currentLocation.longitude)
-        stations = fetched
-        if (!statusText.startsWith("⏳")) {
-            statusText = "ブレインウォーク｜敵 ${fieldSpawns.size}体 / 🪙 ${coinDrops.size}個 / 🚲 ${fetched.size}件"
+        val transitMoved = lastTransitCenter?.let { distanceBetween(it, currentLocation) > 250f } ?: true
+        if (transitMoved) {
+            refreshTransitAround(currentLocation, announce = false)
+        }
+    }
+
+    // マップをスクロール（カメラ移動）したときも移動先のポート・バス停を自動再取得
+    LaunchedEffect(cameraPositionState.isMoving) {
+        if (!cameraPositionState.isMoving) {
+            val camTarget = cameraPositionState.position.target
+            val movedFromLast = lastTransitCenter?.let { distanceBetween(it, camTarget) > 300f } ?: false
+            if (movedFromLast) {
+                refreshTransitAround(camTarget, announce = false)
+            }
         }
     }
 
@@ -345,7 +384,7 @@ fun LastMileAppScreen() {
                             size = 44.dp,
                             borderWidth = 2.5.dp,
                             emojiFontSize = 22.sp,
-                            modifier = Modifier.clickable { showDexDialog = true }
+                            modifier = Modifier.clickable { showPlayerMenuDialog = true }
                         )
                     } else {
                         Box(
@@ -354,7 +393,7 @@ fun LastMileAppScreen() {
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
                                 .border(2.5.dp, Color.White, CircleShape)
-                                .clickable { showDexDialog = true },
+                                .clickable { showPlayerMenuDialog = true },
                             contentAlignment = Alignment.Center
                         ) {
                             Text("🧭", fontSize = 22.sp)
@@ -580,6 +619,27 @@ fun LastMileAppScreen() {
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Surface(
+                    color = Color(0xFFFCE7F3),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .border(1.dp, Color(0xFFDB2777), RoundedCornerShape(12.dp))
+                        .clickable {
+                            eventIdeas = gameStorage.loadUserEventIdeas()
+                            votedIdeaIds = gameStorage.getVotedIdeaIds()
+                            hasClaimedSubmitBonus = gameStorage.hasClaimedEventSubmitBonus()
+                            showUserEventDialog = true
+                        }
+                ) {
+                    Text(
+                        text = "🗳️企画",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFBE185D),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Surface(
                     color = if (bgmEnabled) Color(0xFFDBEAFE) else Color(0xFFE5E7EB),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -708,13 +768,16 @@ fun LastMileAppScreen() {
                 .zIndex(0f)
         ) {
             val coinBitmap = remember { createCoinMarkerBitmap() }
+            val heroBitmap = remember { createPixelHeroMarkerBitmap() }
+            val busBitmap = remember { createBusStopMarkerBitmap() }
+            val coroutineScope = rememberCoroutineScope()
 
             GoogleMap(
                 modifier = Modifier.fillMaxSize(),
                 cameraPositionState = cameraPositionState,
-                properties = MapProperties(isMyLocationEnabled = hasLocationPermission),
+                properties = MapProperties(isMyLocationEnabled = false),
                 uiSettings = MapUiSettings(
-                    myLocationButtonEnabled = hasLocationPermission,
+                    myLocationButtonEnabled = false,
                     zoomControlsEnabled = false,
                     compassEnabled = true
                 ),
@@ -722,18 +785,63 @@ fun LastMileAppScreen() {
                     destination = latLng
                 }
             ) {
-                // シェアサイクルポート（HELLO CYCLING）
-                stations.forEach { st ->
-                    key(st.id) {
-                        val state = remember(st.id) { MarkerState(position = LatLng(st.lat, st.lon)) }
-                        Marker(
-                            state = state,
-                            title = "🚲 ${st.name}",
-                            snippet = "利用可能: ${st.bikesAvailable}台",
-                            icon = runCatching {
-                                BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE)
-                            }.getOrNull()
-                        )
+                // 現在地（ドット絵キャラクター）
+                key("player_hero_marker") {
+                    val heroState = remember { MarkerState(position = currentLocation) }
+                    LaunchedEffect(currentLocation) {
+                        heroState.position = currentLocation
+                    }
+                    val heroIcon = remember {
+                        runCatching { BitmapDescriptorFactory.fromBitmap(heroBitmap) }.getOrNull()
+                    }
+                    Marker(
+                        state = heroState,
+                        title = "🚶 あなた (Lv.${playerStats.level})",
+                        snippet = playerStats.companionMonster?.let { "お供: ${it.emoji}${it.name}" } ?: "お散歩探索中！",
+                        anchor = Offset(0.5f, 0.78f),
+                        zIndex = 10f,
+                        icon = heroIcon
+                    )
+                }
+
+                // シェアサイクルポート（HELLO CYCLING / ドコモ・バイクシェア / LUUP等）
+                if (showBikeMarkers) {
+                    stations.forEach { st ->
+                        key(st.id) {
+                            val state = remember(st.id) { MarkerState(position = LatLng(st.lat, st.lon)) }
+                            val hue = when {
+                                st.brand.contains("ドコモ") || st.brand.contains("docomo", true) -> BitmapDescriptorFactory.HUE_RED
+                                st.brand.contains("LUUP", true) -> BitmapDescriptorFactory.HUE_GREEN
+                                else -> BitmapDescriptorFactory.HUE_AZURE
+                            }
+                            Marker(
+                                state = state,
+                                title = "🚲 [${st.brand}] ${st.name}",
+                                snippet = "利用可能: ${st.bikesAvailable}台（タップで目的地セット可）",
+                                icon = runCatching {
+                                    BitmapDescriptorFactory.defaultMarker(hue)
+                                }.getOrNull()
+                            )
+                        }
+                    }
+                }
+
+                // バス停マーカー
+                if (showBusMarkers) {
+                    busStops.forEach { bus ->
+                        key(bus.id) {
+                            val state = remember(bus.id) { MarkerState(position = LatLng(bus.lat, bus.lon)) }
+                            val busIcon = remember(bus.id) {
+                                runCatching { BitmapDescriptorFactory.fromBitmap(busBitmap) }.getOrNull()
+                            }
+                            Marker(
+                                state = state,
+                                title = "🚌 ${bus.name}",
+                                snippet = if (bus.operator.isNotEmpty()) "運行: ${bus.operator}" else "バス停",
+                                anchor = Offset(0.5f, 0.5f),
+                                icon = busIcon
+                            )
+                        }
                     }
                 }
 
@@ -808,6 +916,105 @@ fun LastMileAppScreen() {
                                 BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED)
                             }.getOrNull()
                         )
+                    }
+                }
+            }
+
+            // マップ右上オーバーレイ：自転車・バス表示切替 ＋ このエリアを再読込 ＋ 現在地へ戻る
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 自転車ポート表示トグル
+                    Surface(
+                        color = if (showBikeMarkers) Color(0xFF0284C7) else Color.White.copy(alpha = 0.92f),
+                        shadowElevation = 4.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .border(1.5.dp, Color(0xFF0284C7), RoundedCornerShape(20.dp))
+                            .clickable {
+                                showBikeMarkers = !showBikeMarkers
+                                statusText = if (showBikeMarkers) "🚲 自転車ポート表示ON (${stations.size}件)" else "🚲 自転車ポートを非表示にしました"
+                            }
+                    ) {
+                        Text(
+                            text = "🚲 ${stations.size}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (showBikeMarkers) Color.White else Color(0xFF0369A1),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    // バス停表示トグル
+                    Surface(
+                        color = if (showBusMarkers) Color(0xFF16A34A) else Color.White.copy(alpha = 0.92f),
+                        shadowElevation = 4.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .border(1.5.dp, Color(0xFF16A34A), RoundedCornerShape(20.dp))
+                            .clickable {
+                                showBusMarkers = !showBusMarkers
+                                statusText = if (showBusMarkers) "🚌 バス停表示ON (${busStops.size}件)" else "🚌 バス停を非表示にしました"
+                            }
+                    ) {
+                        Text(
+                            text = "🚌 ${busStops.size}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (showBusMarkers) Color.White else Color(0xFF15803D),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                // リロード（今見ている地図の中心で再検索）＋ 現在地へ戻るボタン
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        color = Color.White.copy(alpha = 0.95f),
+                        shadowElevation = 4.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .border(1.5.dp, Color(0xFF4B5563), RoundedCornerShape(20.dp))
+                            .clickable(enabled = !isRefreshingTransit) {
+                                val camCenter = cameraPositionState.position.target
+                                coroutineScope.launch {
+                                    refreshTransitAround(camCenter, announce = true)
+                                }
+                            }
+                    ) {
+                        Text(
+                            text = if (isRefreshingTransit) "⏳読込中" else "🔄再読込",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1F2937),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    Surface(
+                        color = Color.White.copy(alpha = 0.95f),
+                        shadowElevation = 4.dp,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .border(1.5.dp, Color(0xFF2563EB), CircleShape)
+                            .clickable {
+                                coroutineScope.launch {
+                                    cameraPositionState.animate(
+                                        update = CameraUpdateFactory.newLatLngZoom(currentLocation, 15.8f),
+                                        durationMs = 500
+                                    )
+                                    refreshTransitAround(currentLocation, announce = false)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("🎯", fontSize = 14.sp)
                     }
                 }
             }
@@ -897,6 +1104,66 @@ fun LastMileAppScreen() {
                 statusText = "🗑️ 登録経路を削除しました"
             },
             onDismiss = { showSaveRouteDialog = false }
+        )
+    }
+
+    if (showPlayerMenuDialog) {
+        PlayerMenuDialog(
+            stats = playerStats,
+            onSetCompanion = { mId ->
+                playerStats = gameStorage.setCompanion(mId)
+                val comp = playerStats.companionMonster
+                statusText = if (comp != null) {
+                    val intimacy = playerStats.currentCompanionIntimacy
+                    "⭐ ${comp.name} をお供にした！（❤️$intimacy/$MAX_INTIMACY｜${companionSkillDesc(comp, intimacy)}）"
+                } else {
+                    "お供を外しました"
+                }
+            },
+            onEquipWeapon = { weaponId ->
+                playerStats = gameStorage.equipWeapon(weaponId)
+                statusText = "⚔️ 「${playerStats.equippedWeapon.name}」を装備しました！"
+            },
+            onUpgradeWithDuplicate = { weaponId ->
+                val res = gameStorage.upgradeWeaponWithDuplicate(weaponId)
+                if (res != null) {
+                    playerStats = res.first
+                    statusText = res.second
+                    res.second
+                } else null
+            },
+            onAdRetryUpgrade = { weaponId, onResult ->
+                if (playerStats.hasAdSkipPass) {
+                    val res = gameStorage.retryWeaponUpgradeFree(weaponId)
+                    if (res != null) {
+                        playerStats = res.first
+                        statusText = res.second
+                        onResult(res.second)
+                    }
+                } else {
+                    RewardedAdManager.showAd(
+                        activity = context as? Activity,
+                        onRewardEarned = {
+                            val res = gameStorage.retryWeaponUpgradeFree(weaponId)
+                            if (res != null) {
+                                playerStats = res.first
+                                statusText = res.second
+                                onResult(res.second)
+                            }
+                        },
+                        onUnavailable = { errMsg ->
+                            statusText = errMsg
+                            onResult(errMsg)
+                        }
+                    )
+                }
+            },
+            onSelectTitle = { title ->
+                playerStats = gameStorage.setSelectedTitle(title)
+                statusText = "🏅 称号を「${playerStats.dexTitle}」に変更しました！"
+            },
+            onOpenDex = { showDexDialog = true },
+            onDismiss = { showPlayerMenuDialog = false }
         )
     }
 
@@ -1028,6 +1295,45 @@ fun LastMileAppScreen() {
                 )
             },
             onDismiss = { showDexDialog = false }
+        )
+    }
+
+    if (showUserEventDialog) {
+        UserEventDialog(
+            stats = playerStats,
+            ideas = eventIdeas,
+            votedIds = votedIdeaIds,
+            hasClaimedSubmitBonus = hasClaimedSubmitBonus,
+            onVoteIdea = { idea ->
+                val res = gameStorage.voteUserBrainrotIdea(idea)
+                if (res != null) {
+                    playerStats = res.first
+                    eventIdeas = gameStorage.loadUserEventIdeas()
+                    votedIdeaIds = gameStorage.getVotedIdeaIds()
+                    statusText = res.second
+                    res.second
+                } else null
+            },
+            onSubmitIdea = { name, enName, habitat, motif, desc, emoji, skillType, skillName, author ->
+                val res = gameStorage.submitUserBrainrotIdea(
+                    name = name,
+                    englishName = enName,
+                    habitat = habitat,
+                    motif = motif,
+                    description = desc,
+                    emoji = emoji,
+                    skillType = skillType,
+                    skillName = skillName,
+                    authorName = author
+                )
+                playerStats = res.first
+                eventIdeas = gameStorage.loadUserEventIdeas()
+                votedIdeaIds = gameStorage.getVotedIdeaIds()
+                hasClaimedSubmitBonus = gameStorage.hasClaimedEventSubmitBonus()
+                statusText = res.second
+                res.second
+            },
+            onDismiss = { showUserEventDialog = false }
         )
     }
 
@@ -1167,3 +1473,214 @@ fun LastMileAppScreen() {
         )
     }
 }
+
+
+private fun createPixelHeroMarkerBitmap(): android.graphics.Bitmap {
+    // 16x16 レトロRPG風ドット絵キャラクター（お散歩勇者）を拡大描画
+    val size = 128
+    val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    val paint = android.graphics.Paint().apply { isAntiAlias = false }
+
+    // 足元の影＆レーダーリング
+    val ringPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(65, 37, 99, 235)
+        style = android.graphics.Paint.Style.FILL
+    }
+    canvas.drawCircle(size / 2f, size * 0.78f, size * 0.30f, ringPaint)
+
+    val borderRing = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(59, 130, 246)
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    canvas.drawCircle(size / 2f, size * 0.78f, size * 0.30f, borderRing)
+
+    val grid = listOf(
+        "....RRRRRR......",
+        "...RRRRRRRR.....",
+        "...WWWWWWWW.....",
+        "...SSSSSSSS.....",
+        "..SSKSSSSKSS....",
+        "..SSSSSSSSSS....",
+        "...SSSSSSSS.....",
+        "..BBBBBBBBBB....",
+        ".BBBBYYYYBBBB...",
+        ".SSBBBBBBBBSS...",
+        ".SSBBBBBBBBSS...",
+        "...BBBBBBBB.....",
+        "...NNN..NNN.....",
+        "...NNN..NNN.....",
+        "..KKKK..KKKK....",
+        "................"
+    )
+    val palette = mapOf(
+        'R' to android.graphics.Color.rgb(239, 68, 68),   // 赤いキャップ
+        'W' to android.graphics.Color.rgb(255, 255, 255), // 白いツバ・ハイライト
+        'S' to android.graphics.Color.rgb(253, 224, 171), // 肌色
+        'K' to android.graphics.Color.rgb(30, 41, 59),    // 黒（目・靴）
+        'B' to android.graphics.Color.rgb(37, 99, 235),   // 青い冒険ジャケット
+        'Y' to android.graphics.Color.rgb(250, 204, 21),  // 黄金バックル
+        'N' to android.graphics.Color.rgb(30, 58, 138)    // 紺ズボン
+    )
+    val pxSize = 6f
+    val offsetX = (size - 16 * pxSize) / 2f + 3f
+    val offsetY = 12f
+    for (y in grid.indices) {
+        val row = grid[y]
+        for (x in row.indices) {
+            val ch = row[x]
+            val col = palette[ch] ?: continue
+            paint.color = col
+            canvas.drawRect(
+                offsetX + x * pxSize,
+                offsetY + y * pxSize,
+                offsetX + (x + 1) * pxSize,
+                offsetY + (y + 1) * pxSize,
+                paint
+            )
+        }
+    }
+    return bmp
+}
+
+
+private fun createBusStopMarkerBitmap(): android.graphics.Bitmap {
+    val size = 84
+    val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.rgb(22, 163, 74)
+        style = android.graphics.Paint.Style.FILL
+    }
+    val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 5f
+    }
+    canvas.drawCircle(size / 2f, size / 2f, size * 0.42f, bgPaint)
+    canvas.drawCircle(size / 2f, size / 2f, size * 0.42f, borderPaint)
+
+    val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 36f
+        textAlign = android.graphics.Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+    val yPos = (size / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
+    canvas.drawText("🚌", size / 2f, yPos, textPaint)
+    return bmp
+}
+
+private suspend fun fetchAllNearbyBikeStations(lat: Double, lon: Double): List<BikeStation> =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val all = mutableListOf<BikeStation>()
+        // 1. 既存の HELLO CYCLING 取得
+        runCatching {
+            all.addAll(fetchNearbyHelloCycling(lat, lon))
+        }
+
+        // 2. ドコモ・バイクシェア (GBFS公開API)
+        val gbfsFeeds = listOf(
+            "ドコモ・バイクシェア" to Pair(
+                "https://api-public.odpt.org/api/v4/gbfs/docomo-cycle/station_information.json",
+                "https://api-public.odpt.org/api/v4/gbfs/docomo-cycle/station_status.json"
+            ),
+            "LUUP" to Pair(
+                "https://gbfs.luup.sc/gbfs/2.3/tokyo/en/station_information.json",
+                "https://gbfs.luup.sc/gbfs/2.3/tokyo/en/station_status.json"
+            )
+        )
+
+        for ((brandName, urls) in gbfsFeeds) {
+            runCatching {
+                val (infoUrl, statusUrl) = urls
+                val infoJsonStr = java.net.URL(infoUrl).openConnection().apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }.getInputStream().bufferedReader().use { it.readText() }
+
+                val statusMap = mutableMapOf<String, Int>()
+                runCatching {
+                    val statusJsonStr = java.net.URL(statusUrl).openConnection().apply {
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                    }.getInputStream().bufferedReader().use { it.readText() }
+                    val sArr = org.json.JSONObject(statusJsonStr).getJSONObject("data").getJSONArray("stations")
+                    for (i in 0 until sArr.length()) {
+                        val obj = sArr.getJSONObject(i)
+                        val sid = obj.optString("station_id")
+                        val bikes = obj.optInt("num_bikes_available", obj.optInt("num_vehicles_available", 0))
+                        if (sid.isNotEmpty()) statusMap[sid] = bikes
+                    }
+                }
+
+                val iArr = org.json.JSONObject(infoJsonStr).getJSONObject("data").getJSONArray("stations")
+                for (i in 0 until iArr.length()) {
+                    val obj = iArr.getJSONObject(i)
+                    val sLat = obj.optDouble("lat", 0.0)
+                    val sLon = obj.optDouble("lon", 0.0)
+                    if (sLat == 0.0 && sLon == 0.0) continue
+                    val dist = distanceBetween(LatLng(lat, lon), LatLng(sLat, sLon))
+                    if (dist <= 1200f) {
+                        val sid = obj.optString("station_id", "${brandName}_$i")
+                        val name = obj.optString("name", "${brandName}ポート")
+                        all.add(
+                            BikeStation(
+                                id = "${brandName}_$sid",
+                                name = name,
+                                lat = sLat,
+                                lon = sLon,
+                                bikesAvailable = statusMap[sid] ?: 1,
+                                distanceMeters = dist,
+                                brand = brandName
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        all.distinctBy { "${(it.lat * 10000).toInt()}_${(it.lon * 10000).toInt()}_${it.brand}" }
+            .sortedBy { it.distanceMeters }
+            .take(45)
+    }
+
+private suspend fun fetchNearbyBusStops(lat: Double, lon: Double): List<BusStop> =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val result = mutableListOf<BusStop>()
+        runCatching {
+            val query = "[out:json][timeout:10];node(around:900,$lat,$lon)[highway=bus_stop];out body 40;"
+            val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+            val url = java.net.URL("https://overpass-api.de/api/interpreter?data=$encoded")
+            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("User-Agent", "BrainWalkApp/1.0")
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val elements = org.json.JSONObject(body).optJSONArray("elements") ?: return@runCatching
+            for (i in 0 until elements.length()) {
+                val el = elements.getJSONObject(i)
+                val bLat = el.optDouble("lat", 0.0)
+                val bLon = el.optDouble("lon", 0.0)
+                if (bLat == 0.0 && bLon == 0.0) continue
+                val tags = el.optJSONObject("tags")
+                val name = tags?.optString("name")?.takeIf { it.isNotEmpty() } ?: "バス停"
+                val op = tags?.optString("operator")?.takeIf { it.isNotEmpty() }
+                    ?: tags?.optString("network")?.takeIf { it.isNotEmpty() } ?: ""
+                val dist = distanceBetween(LatLng(lat, lon), LatLng(bLat, bLon))
+                result.add(
+                    BusStop(
+                        id = "bus_${el.optLong("id", i.toLong())}",
+                        name = name,
+                        operator = op,
+                        lat = bLat,
+                        lon = bLon,
+                        distanceMeters = dist
+                    )
+                )
+            }
+        }
+        result.sortedBy { it.distanceMeters }.take(35)
+    }

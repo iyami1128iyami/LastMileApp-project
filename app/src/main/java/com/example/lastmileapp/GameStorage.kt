@@ -64,7 +64,8 @@ class GameStorage(context: Context) {
             hasAdSkipPass = prefs.getBoolean("has_ad_skip_pass", false),
             sugorokuDice = prefs.getInt("sugoroku_dice", 1),
             sugorokuPos = prefs.getInt("sugoroku_pos", 0),
-            sugorokuLaps = prefs.getInt("sugoroku_laps", 0)
+            sugorokuLaps = prefs.getInt("sugoroku_laps", 0),
+            selectedTitle = prefs.getString("selected_title", null)
         )
     }
 
@@ -317,6 +318,14 @@ class GameStorage(context: Context) {
         val current = loadStats()
         if (monsterId != null && !current.caughtMonsterIds.contains(monsterId)) return current
         val updated = current.copy(companionMonsterId = monsterId)
+        saveStats(updated)
+        return updated
+    }
+
+    fun setSelectedTitle(title: String?): PlayerStats {
+        val current = loadStats()
+        val validTitle = title?.takeIf { it in current.unlockedTitles }
+        val updated = current.copy(selectedTitle = validTitle)
         saveStats(updated)
         return updated
     }
@@ -585,7 +594,16 @@ class GameStorage(context: Context) {
         val current = loadStats()
         if (current.sugorokuDice <= 0) return null
 
-        var nextPos = (current.sugorokuPos + roll).coerceAtMost(SUGOROKU_GOAL_POS)
+        val boardLen = SUGOROKU_BOARD.size // 20マス一周ループ（index 0〜19、19がGOAL）
+        val rawSum = current.sugorokuPos + roll
+        var lapsPassed = rawSum / boardLen
+        var nextPos = rawSum % boardLen
+        // ちょうど19番(GOAL)に止まった場合も1周達成として余り歩数0で次の周へ
+        if (rawSum == boardLen - 1) {
+            lapsPassed += 1
+            nextPos = 0
+        }
+
         var nextDice = current.sugorokuDice - 1
         var nextCoins = current.coins
         var nextXp = current.xp
@@ -597,13 +615,26 @@ class GameStorage(context: Context) {
         var nextIntimacyPts = current.companionIntimacyPoints
         var nextLaps = current.sugorokuLaps
 
-        var tile = SUGOROKU_BOARD.getOrElse(nextPos) { SUGOROKU_BOARD.last() }
-        val notes = mutableListOf("🎲 出目は「$roll」！ ${nextPos}マス目（${tile.emoji}${tile.label}）に止まった！")
+        var tile = SUGOROKU_BOARD.getOrElse(nextPos) { SUGOROKU_BOARD.first() }
+        val notes = mutableListOf<String>()
+        if (lapsPassed > 0) {
+            notes.add("🎲 出目は「$roll」！ゴール通過で余った歩数を次の周へ繰り越し（${nextPos}マス目へ）！")
+        } else {
+            notes.add("🎲 出目は「$roll」！ ${nextPos}マス目（${tile.emoji}${tile.label}）に止まった！")
+        }
 
-        // 移動系マス（進む／戻る）を1回だけ適用
+        // 移動系マス（進む／戻る）を1回だけ適用（進んだ先で周回した場合も繰り越し）
         if (tile.type == "FORWARD") {
-            nextPos = (nextPos + tile.value).coerceAtMost(SUGOROKU_GOAL_POS)
-            tile = SUGOROKU_BOARD.getOrElse(nextPos) { SUGOROKU_BOARD.last() }
+            val fwdSum = nextPos + tile.value
+            val extraLaps = fwdSum / boardLen
+            nextPos = fwdSum % boardLen
+            if (fwdSum == boardLen - 1) {
+                lapsPassed += 1
+                nextPos = 0
+            } else {
+                lapsPassed += extraLaps
+            }
+            tile = SUGOROKU_BOARD.getOrElse(nextPos) { SUGOROKU_BOARD.first() }
             notes.add("🚀 さらに +${tile.value.takeIf { it > 0 } ?: 2}マス進んで ${nextPos}マス目（${tile.emoji}${tile.label}）へ！")
         } else if (tile.type == "BACK") {
             nextPos = (nextPos - tile.value).coerceAtLeast(0)
@@ -612,51 +643,54 @@ class GameStorage(context: Context) {
         }
 
         var reachedGoal = false
-        when (tile.type) {
-            "COIN" -> {
-                nextCoins += tile.value
-                notes.add("🪙 コイン +${tile.value} をゲット！")
-            }
-            "XP" -> {
-                nextXp += tile.value
-                notes.add("✨ 経験値 +${tile.value}XP をゲット！")
-            }
-            "POTION" -> {
-                nextPotion += tile.value
-                notes.add("☕ カプチーノ回復薬をゲット！")
-            }
-            "TABASCO" -> {
-                nextTabasco += tile.value
-                notes.add("🌶️ 激辛タバスコをゲット！")
-            }
-            "STUN" -> {
-                nextStun += tile.value
-                notes.add("⚡ スタン・ホットスポットをゲット！")
-            }
-            "DICE" -> {
-                nextDice += tile.value
-                notes.add("🎲 ボーナス！サイコロ +${tile.value}個 獲得！")
-            }
-            "GOAL" -> {
-                reachedGoal = true
-                nextPos = 0
+        if (lapsPassed > 0) {
+            reachedGoal = true
+            repeat(lapsPassed) {
                 nextLaps += 1
                 val isFirstGet = !nextCaught.contains(EX_EVENT_MONSTER.id)
                 if (isFirstGet) {
                     nextCaught = nextCaught + EX_EVENT_MONSTER.id
                     nextCoins += 50
-                    notes.add("🎉 ゴール達成！EXブレインロット「${EX_EVENT_MONSTER.emoji}${EX_EVENT_MONSTER.name}」＋🪙50をゲット！（EX図鑑に登録）")
+                    notes.add("🎉 ${nextLaps}周達成！EX「${EX_EVENT_MONSTER.emoji}${EX_EVENT_MONSTER.name}」＋🪙50 ゲット！")
                 } else {
                     nextCoins += 100
                     if (current.companionMonsterId != null) {
                         val res = withAddedIntimacyPoints(nextIntimacy, nextIntimacyPts, current.companionMonsterId, 30)
                         nextIntimacy = res.first
                         nextIntimacyPts = res.second
-                        notes.add("🎉 ${nextLaps}周目ゴール達成！周回報酬 🪙100 ＆ お供の親密度+30pt 獲得！")
+                        notes.add("🎉 ${nextLaps}周達成！周回報酬 🪙100 ＆ お供の親密度+30pt！")
                     } else {
-                        notes.add("🎉 ${nextLaps}周目ゴール達成！周回報酬 🪙100 獲得！")
+                        notes.add("🎉 ${nextLaps}周達成！周回報酬 🪙100 を獲得！")
                     }
                 }
+            }
+        }
+
+        // 止まったマスの報酬（スタート地点以外）
+        when (tile.type) {
+            "COIN" -> {
+                nextCoins += tile.value
+                notes.add("🪙 マス報酬：コイン +${tile.value} をゲット！")
+            }
+            "XP" -> {
+                nextXp += tile.value
+                notes.add("✨ マス報酬：経験値 +${tile.value}XP をゲット！")
+            }
+            "POTION" -> {
+                nextPotion += tile.value
+                notes.add("☕ マス報酬：カプチーノ回復薬をゲット！")
+            }
+            "TABASCO" -> {
+                nextTabasco += tile.value
+                notes.add("🌶️ マス報酬：激辛タバスコをゲット！")
+            }
+            "STUN" -> {
+                nextStun += tile.value
+                notes.add("⚡ マス報酬：スタン・ホットスポットをゲット！")
+            }
+            "DICE" -> {
+                nextDice += tile.value
+                notes.add("🎲 マス報酬：サイコロ +${tile.value}個 獲得！")
             }
         }
 
@@ -784,6 +818,7 @@ class GameStorage(context: Context) {
             .putInt("sugoroku_dice", stats.sugorokuDice)
             .putInt("sugoroku_pos", stats.sugorokuPos)
             .putInt("sugoroku_laps", stats.sugorokuLaps)
+            .putString("selected_title", stats.selectedTitle)
 
         stats.weaponUpgrades.forEach { (wId, lv) ->
             editor.putInt("upgrade_lv_$wId", lv.coerceIn(0, MAX_WEAPON_UPGRADE_LEVEL))
@@ -798,5 +833,149 @@ class GameStorage(context: Context) {
             editor.putInt("dup_$wId", count.coerceAtLeast(0))
         }
         editor.apply()
+    }
+
+
+    // --- 3ヶ月サイクル ユーザー参加型オリジナルブレインロット企画 ---
+    // ※ Firebase Firestore 接続時はここを Firestore の `event_ideas` コレクションと同期させるだけで全ユーザーリアルタイム共有可能
+    fun loadUserEventIdeas(): List<UserBrainrotIdea> {
+        val schedule = currentUserEventSchedule()
+        val voteOverrides = mutableMapOf<String, Int>()
+        DEFAULT_EVENT_CANDIDATE_IDEAS.forEach { preset ->
+            val savedVotes = prefs.getInt("event_votes_${schedule.seasonId}_${preset.id}", -1)
+            if (savedVotes >= 0) voteOverrides[preset.id] = savedVotes
+        }
+        val presets = DEFAULT_EVENT_CANDIDATE_IDEAS.map { p ->
+            p.copy(
+                seasonId = schedule.seasonId,
+                votes = voteOverrides[p.id] ?: p.votes
+            )
+        }
+
+        val customJson = prefs.getString("user_event_ideas_${schedule.seasonId}", null)
+        val customs = mutableListOf<UserBrainrotIdea>()
+        if (!customJson.isNullOrEmpty()) {
+            runCatching {
+                val arr = org.json.JSONArray(customJson)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.getString("id")
+                    val baseVotes = o.optInt("votes", 1)
+                    val finalVotes = prefs.getInt("event_votes_${schedule.seasonId}_$id", baseVotes)
+                    customs.add(
+                        UserBrainrotIdea(
+                            id = id,
+                            seasonId = schedule.seasonId,
+                            name = o.getString("name"),
+                            englishName = o.optString("englishName", ""),
+                            habitat = o.optString("habitat", "街"),
+                            motif = o.optString("motif", ""),
+                            description = o.optString("description", ""),
+                            emoji = o.optString("emoji", "✨"),
+                            suggestedRarity = "EX",
+                            skillType = o.optString("skillType", "COIN"),
+                            skillName = o.optString("skillName", "オリジナルパワー"),
+                            authorName = o.optString("authorName", "名無しのウォーカー"),
+                            votes = finalVotes,
+                            isUserSubmitted = true
+                        )
+                    )
+                }
+            }
+        }
+        return (customs + presets).sortedByDescending { it.votes }
+    }
+
+    fun getVotedIdeaIds(): Set<String> {
+        val schedule = currentUserEventSchedule()
+        return prefs.getStringSet("voted_ideas_${schedule.seasonId}", emptySet()) ?: emptySet()
+    }
+
+    fun hasClaimedEventSubmitBonus(): Boolean {
+        val schedule = currentUserEventSchedule()
+        return prefs.getBoolean("event_submit_bonus_${schedule.seasonId}", false)
+    }
+
+    fun submitUserBrainrotIdea(
+        name: String,
+        englishName: String,
+        habitat: String,
+        motif: String,
+        description: String,
+        emoji: String,
+        skillType: String,
+        skillName: String,
+        authorName: String
+    ): Pair<PlayerStats, String> {
+        val schedule = currentUserEventSchedule()
+        val cleanName = name.trim().take(20)
+        val cleanMotif = motif.trim().take(30)
+        val cleanDesc = description.trim().take(120)
+        val cleanAuthor = authorName.trim().ifEmpty { "名無しのウォーカー" }.take(16)
+        val cleanSkillName = skillName.trim().ifEmpty { "みんなのアイデア砲" }.take(18)
+        val cleanEmoji = emoji.trim().ifEmpty { "🌟" }
+
+        val newId = "user_idea_${System.currentTimeMillis()}"
+        val existingJson = prefs.getString("user_event_ideas_${schedule.seasonId}", "[]") ?: "[]"
+        val arr = runCatching { org.json.JSONArray(existingJson) }.getOrElse { org.json.JSONArray() }
+        val obj = org.json.JSONObject().apply {
+            put("id", newId)
+            put("seasonId", schedule.seasonId)
+            put("name", cleanName)
+            put("englishName", englishName.trim().take(30))
+            put("habitat", habitat)
+            put("motif", cleanMotif)
+            put("description", cleanDesc)
+            put("emoji", cleanEmoji)
+            put("skillType", skillType)
+            put("skillName", cleanSkillName)
+            put("authorName", cleanAuthor)
+            put("votes", 1)
+        }
+        arr.put(obj)
+
+        val votedSet = getVotedIdeaIds().toMutableSet().apply { add(newId) }
+        val firstSubmit = !hasClaimedEventSubmitBonus()
+        val coinBonus = if (firstSubmit) 50 else 0
+        val diceBonus = if (firstSubmit) 1 else 0
+
+        prefs.edit()
+            .putString("user_event_ideas_${schedule.seasonId}", arr.toString())
+            .putInt("event_votes_${schedule.seasonId}_$newId", 1)
+            .putStringSet("voted_ideas_${schedule.seasonId}", votedSet)
+            .putBoolean("event_submit_bonus_${schedule.seasonId}", true)
+            .apply()
+
+        val current = loadStats()
+        val updated = current.copy(
+            coins = current.coins + coinBonus,
+            sugorokuDice = current.sugorokuDice + diceBonus
+        )
+        saveStats(updated)
+
+        val msg = if (firstSubmit) {
+            "🎉 「$cleanName」を応募しました！初回応募ボーナス +50🪙 ＆ 🎲サイコロ+1 獲得！"
+        } else {
+            "🎉 「$cleanName」を追加応募しました！（投票リストに掲載されました）"
+        }
+        return Pair(updated, msg)
+    }
+
+    fun voteUserBrainrotIdea(idea: UserBrainrotIdea): Pair<PlayerStats, String>? {
+        val schedule = currentUserEventSchedule()
+        val voted = getVotedIdeaIds()
+        if (voted.contains(idea.id)) return null
+
+        val nextVotes = idea.votes + 1
+        val nextVotedSet = voted + idea.id
+        prefs.edit()
+            .putInt("event_votes_${schedule.seasonId}_${idea.id}", nextVotes)
+            .putStringSet("voted_ideas_${schedule.seasonId}", nextVotedSet)
+            .apply()
+
+        val current = loadStats()
+        val updated = current.copy(coins = current.coins + 10)
+        saveStats(updated)
+        return Pair(updated, "🗳️ 「${idea.name}」に投票しました！（参加報酬 +10🪙）")
     }
 }

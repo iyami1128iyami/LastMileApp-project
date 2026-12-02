@@ -21,6 +21,16 @@ data class BikeStation(
     val lat: Double,
     val lon: Double,
     val bikesAvailable: Int,
+    val distanceMeters: Float,
+    val brand: String = "HELLO CYCLING"
+)
+
+data class BusStop(
+    val id: String,
+    val name: String,
+    val operator: String,
+    val lat: Double,
+    val lon: Double,
     val distanceMeters: Float
 )
 
@@ -120,7 +130,8 @@ data class PlayerStats(
     val hasAdSkipPass: Boolean = false,
     val sugorokuDice: Int = 1,
     val sugorokuPos: Int = 0,
-    val sugorokuLaps: Int = 0
+    val sugorokuLaps: Int = 0,
+    val selectedTitle: String? = null
 ) {
     private val levelInfo: Triple<Int, Int, Int>
         get() {
@@ -179,7 +190,9 @@ data class PlayerStats(
         return ((normalCaughtCount * 100.0) / total).toInt().coerceIn(0, 100)
     }
     val isDexComplete: Boolean get() = MasterData.brainrots.isNotEmpty() && normalCaughtCount >= MasterData.brainrots.size
-    val dexTitle: String get() = dexTitleFor(normalCaughtCount, MasterData.brainrots.size, defeatedSecretBoss)
+    val unlockedTitles: List<String> get() = unlockedDexTitlesFor(normalCaughtCount, MasterData.brainrots.size, defeatedSecretBoss)
+    val dexTitle: String get() = selectedTitle?.takeIf { it in unlockedTitles }
+        ?: dexTitleFor(normalCaughtCount, MasterData.brainrots.size, defeatedSecretBoss)
 }
 
 // --- ユーティリティ ---
@@ -343,6 +356,27 @@ fun generateArenaRival(winStreak: Int): ArenaRival {
     )
 }
 
+// 解放済みの称号一覧を返す（称号変更メニュー用）
+fun unlockedDexTitlesFor(caughtCount: Int, totalCount: Int, defeatedSecretBoss: Boolean = false): List<String> {
+    val list = mutableListOf("🚶 散歩ビギナー")
+    if (totalCount > 0) {
+        val pct = (caughtCount * 100.0) / totalCount
+        if (pct >= 10.0) list.add("👀 街角ウォッチャー")
+        if (pct >= 25.0) list.add("🧭 ブレイン探検家")
+        if (pct >= 50.0) list.add("🔥 ミームハンター")
+        if (pct >= 75.0) list.add("⚡ 脳溶けマスター")
+        if (pct >= 90.0) list.add("👑 ブレインロット賢者")
+        if (caughtCount >= 67) list.add("✨ シックスセブン伝説")
+        if (caughtCount >= 100) list.add("💯 センチュリー・ウォーカー")
+        if (caughtCount >= 150) list.add("🌀 混沌の収集家")
+        if (caughtCount >= 200) list.add("👁️ ブレインロットの深淵")
+        if (caughtCount >= 300) list.add("🪐 ミーム銀河の支配者")
+        if (caughtCount >= totalCount && totalCount > 67) list.add("👑 万象コンプリート")
+    }
+    if (defeatedSecretBoss) list.add("🌌 ブレインウォークの覇者")
+    return list.distinct()
+}
+
 // 図鑑達成率・累計発見数・隠しボス撃破に応じた称号（将来の図鑑拡張にも対応）
 fun dexTitleFor(caughtCount: Int, totalCount: Int, defeatedSecretBoss: Boolean = false): String {
     if (defeatedSecretBoss) return "🌌 ブレインウォークの覇者"
@@ -424,7 +458,7 @@ data class SugorokuTile(
 )
 
 val SUGOROKU_BOARD: List<SugorokuTile> = listOf(
-    SugorokuTile(0,  "🏁", "スタート", "START", 0),
+    SugorokuTile(0,  "🏁", "START",   "START", 0),
     SugorokuTile(1,  "🪙", "+10",     "COIN", 10),
     SugorokuTile(2,  "✨", "+20XP",   "XP", 20),
     SugorokuTile(3,  "☕", "回復薬",   "POTION", 1),
@@ -443,6 +477,131 @@ val SUGOROKU_BOARD: List<SugorokuTile> = listOf(
     SugorokuTile(16, "✨", "+50XP",   "XP", 50),
     SugorokuTile(17, "🎲", "サイコロ", "DICE", 1),
     SugorokuTile(18, "🪙", "+50",     "COIN", 50),
-    SugorokuTile(19, "🌶️", "タバスコ", "TABASCO", 1),
-    SugorokuTile(20, "🌟", "GOAL!",   "GOAL", 0)
+    SugorokuTile(19, "🌟", "GOAL!",   "GOAL", 0)
+)
+
+
+// --- 3ヶ月サイクル ユーザー参加型イベント（募集・投票・実装） ---
+data class UserBrainrotIdea(
+    val id: String,
+    val seasonId: String,
+    val name: String,
+    val englishName: String,
+    val habitat: String,       // "街" or "ジャングル"
+    val motif: String,
+    val description: String,
+    val emoji: String,
+    val suggestedRarity: String, // "SR", "SSR", "EX"
+    val skillType: String,       // "ATK", "HP", "COIN", "XP", "REGEN"
+    val skillName: String,
+    val authorName: String,
+    val votes: Int,
+    val isUserSubmitted: Boolean = false
+)
+
+data class EventSeasonSchedule(
+    val seasonId: String,
+    val title: String,
+    val phaseLabel: String,      // "募集＆投票受付中" / "最終投票期間" / "実装準備中"
+    val periodText: String,
+    val daysRemaining: Int,
+    val implementTarget: String
+)
+
+fun currentUserEventSchedule(): EventSeasonSchedule {
+    // 3ヶ月（1〜3月 / 4〜6月 / 7〜9月 / 10〜12月）サイクルを端末日付から自動判定
+    val cal = java.util.Calendar.getInstance()
+    val year = cal.get(java.util.Calendar.YEAR)
+    val month = cal.get(java.util.Calendar.MONTH) + 1 // 1..12
+    val quarter = (month - 1) / 3 + 1
+    val startMonth = (quarter - 1) * 3 + 1
+    val endMonth = quarter * 3
+    val posInQuarter = (month - 1) % 3 // 0: 1ヶ月目(募集メイン), 1: 2ヶ月目(募集＆投票), 2: 3ヶ月目(最終決選投票)
+
+    val endCal = java.util.Calendar.getInstance().apply {
+        set(year, endMonth - 1, 1)
+        set(java.util.Calendar.DAY_OF_MONTH, getActualMaximum(java.util.Calendar.DAY_OF_MONTH))
+    }
+    val diffMs = (endCal.timeInMillis - cal.timeInMillis).coerceAtLeast(0L)
+    val remainDays = (diffMs / (1000L * 60L * 60L * 24L)).toInt() + 1
+
+    val phase = when (posInQuarter) {
+        0 -> "📝 アイデア募集＆先行投票"
+        1 -> "🔥 アイデア募集＆中間投票"
+        else -> "👑 最終決選投票フェーズ"
+    }
+    val nextQuarterMonth = if (endMonth == 12) 1 else endMonth + 1
+    val nextYear = if (endMonth == 12) year + 1 else year
+
+    return EventSeasonSchedule(
+        seasonId = "${year}_Q${quarter}",
+        title = "第${quarter + 1}弾 オリジナルブレインロット総選挙",
+        phaseLabel = phase,
+        periodText = "${year}年${startMonth}月〜${endMonth}月期",
+        daysRemaining = remainDays,
+        implementTarget = "${nextYear}年${nextQuarterMonth}月 すごろくEX報酬として実装予定"
+    )
+}
+
+val DEFAULT_EVENT_CANDIDATE_IDEAS: List<UserBrainrotIdea> = listOf(
+    UserBrainrotIdea(
+        id = "idea_preset_1",
+        seasonId = "GLOBAL",
+        name = "タピオカ・サムライ",
+        englishName = "Tapioca Samurai",
+        habitat = "街",
+        motif = "黒糖タピオカミルクティー × 武士",
+        description = "極太ストローを刀のように腰に差したタピオカカップの侍。ブラックパールを弾丸のように飛ばして戦う。",
+        emoji = "🧋",
+        suggestedRarity = "EX",
+        skillType = "COIN",
+        skillName = "ブラックパール斬り",
+        authorName = "シブヤ散歩勢",
+        votes = 42
+    ),
+    UserBrainrotIdea(
+        id = "idea_preset_2",
+        seasonId = "GLOBAL",
+        name = "メロンパン・カメレオン",
+        englishName = "Melonpan Chameleon",
+        habitat = "ジャングル",
+        motif = "焼きたてメロンパン × カメレオン",
+        description = "背中の甲羅がサクサクのクッキー生地になったカメレオン。甘い香りで周囲のブレインロットを引き寄せる。",
+        emoji = "🍈",
+        suggestedRarity = "EX",
+        skillType = "XP",
+        skillName = "サクふわカモフラージュ",
+        authorName = "ベーカリー探検隊",
+        votes = 37
+    ),
+    UserBrainrotIdea(
+        id = "idea_preset_3",
+        seasonId = "GLOBAL",
+        name = "デンシャ・クロコダイル",
+        englishName = "Densha Crocodile",
+        habitat = "街",
+        motif = "通勤電車 × 緑のワニ",
+        description = "パンタグラフを背負って線路を疾走するワニ型特急。満員電車のラッシュパワーで敵を圧倒する。",
+        emoji = "🚃",
+        suggestedRarity = "EX",
+        skillType = "ATK",
+        skillName = "終電ラッシュ突進",
+        authorName = "ラストワンマイル部",
+        votes = 31
+    ),
+    UserBrainrotIdea(
+        id = "idea_preset_4",
+        seasonId = "GLOBAL",
+        name = "オニギリ・ペンギン",
+        englishName = "Onigiri Penguin",
+        habitat = "ジャングル",
+        motif = "海苔巻きおにぎり × ペンギン",
+        description = "パリパリの海苔をタキシードのように着こなすおにぎりペンギン。梅干しパワーで毎ターン体力を回復する。",
+        emoji = "🍙",
+        suggestedRarity = "EX",
+        skillType = "REGEN",
+        skillName = "ウメボシ・ヒーリング",
+        authorName = "おむすびウォーカー",
+        votes = 28
+    )
 )

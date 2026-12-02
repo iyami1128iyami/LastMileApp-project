@@ -14,7 +14,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -22,6 +27,882 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.random.Random
+
+@Composable
+fun UserEventDialog(
+    stats: PlayerStats,
+    ideas: List<UserBrainrotIdea>,
+    votedIds: Set<String>,
+    hasClaimedSubmitBonus: Boolean,
+    onVoteIdea: (UserBrainrotIdea) -> String?,
+    onSubmitIdea: (
+        name: String,
+        englishName: String,
+        habitat: String,
+        motif: String,
+        description: String,
+        emoji: String,
+        skillType: String,
+        skillName: String,
+        authorName: String
+    ) -> String,
+    onDismiss: () -> Unit
+) {
+    val schedule = remember { currentUserEventSchedule() }
+    var selectedTab by remember { mutableStateOf("投票") } // 投票, 応募する
+    var feedbackMsg by remember { mutableStateOf<String?>(null) }
+
+    // 応募フォーム入力ステート
+    var ideaName by remember { mutableStateOf("") }
+    var ideaEnglishName by remember { mutableStateOf("") }
+    var ideaHabitat by remember { mutableStateOf("街") }
+    var ideaMotif by remember { mutableStateOf("") }
+    var ideaDesc by remember { mutableStateOf("") }
+    var ideaEmoji by remember { mutableStateOf("🧋") }
+    var ideaSkillType by remember { mutableStateOf("COIN") }
+    var ideaSkillName by remember { mutableStateOf("") }
+    var ideaAuthor by remember { mutableStateOf("") }
+
+    val emojiChoices = listOf("🧋", "🍈", "🚃", "🍙", "🍜", "🍕", "🦖", "🛸", "🎸", "🦊", "🍦", "⚡")
+    val skillChoices = listOf(
+        "ATK" to "攻撃力UP",
+        "HP" to "最大HPUP",
+        "COIN" to "報酬コインUP",
+        "XP" to "移動XPUP",
+        "REGEN" to "毎ターン回復"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🗳️ 3ヶ月周期キャラ総選挙", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Surface(
+                        color = Color(0xFFFCE7F3),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "残り${schedule.daysRemaining}日",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFDB2777),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "${schedule.title}（${schedule.periodText}）",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF7C3AED)
+                )
+                Text(
+                    text = "${schedule.phaseLabel}｜1位は${schedule.implementTarget}",
+                    fontSize = 10.sp,
+                    color = Color(0xFF4B5563)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = selectedTab == "投票",
+                        onClick = {
+                            selectedTab = "投票"
+                            feedbackMsg = null
+                        },
+                        label = { Text("👑 候補一覧＆投票 (${ideas.size})", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = selectedTab == "応募する",
+                        onClick = {
+                            selectedTab = "応募する"
+                            feedbackMsg = null
+                        },
+                        label = {
+                            Text(
+                                if (hasClaimedSubmitBonus) "✏️ アイデア応募" else "✏️ 応募(+50🪙)",
+                                fontSize = 11.sp
+                            )
+                        }
+                    )
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                feedbackMsg?.let { msg ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.5.dp, Color(0xFF10B981), RoundedCornerShape(10.dp))
+                    ) {
+                        Text(
+                            text = msg,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF047857),
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+
+                if (selectedTab == "投票") {
+                    Text(
+                        text = "気になるアイデアに投票しよう！（1票ごとに参加報酬 +10🪙）",
+                        fontSize = 10.sp,
+                        color = Color.Gray
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(ideas.withIndex().toList()) { (idx, idea) ->
+                            val rank = idx + 1
+                            val isVoted = votedIds.contains(idea.id)
+                            val rankBadge = when (rank) {
+                                1 -> "🥇1位"
+                                2 -> "🥈2位"
+                                3 -> "🥉3位"
+                                else -> "${rank}位"
+                            }
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (rank == 1) Color(0xFFFFFBEB) else Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        if (rank == 1) 2.dp else 1.dp,
+                                        if (rank == 1) Color(0xFFF59E0B) else Color.LightGray,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(idea.emoji, fontSize = 26.sp, modifier = Modifier.padding(end = 8.dp))
+                                            Column {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = "$rankBadge ",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (rank == 1) Color(0xFFD97706) else Color(0xFF4B5563)
+                                                    )
+                                                    Text(
+                                                        text = idea.name,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "考案: ${idea.authorName}｜${idea.habitat}タイプ",
+                                                    fontSize = 10.sp,
+                                                    color = Color(0xFF6B7280)
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                val msg = onVoteIdea(idea)
+                                                if (msg != null) {
+                                                    SfxManager.playCoin()
+                                                    feedbackMsg = msg
+                                                }
+                                            },
+                                            enabled = !isVoted,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (isVoted) Color.Gray else Color(0xFFDB2777)
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isVoted) "✓ ${idea.votes}票" else "❤️投票 (${idea.votes})",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "モチーフ: ${idea.motif}｜案スキル: ${idea.skillName}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF7C3AED)
+                                    )
+                                    Text(
+                                        text = idea.description,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF374151)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 330.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            Surface(
+                                color = Color(0xFFF5F3FF),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (hasClaimedSubmitBonus) {
+                                        "✨ 採用されるとあなたの考案者名入りでEX図鑑＆すごろく報酬に実装されます！"
+                                    } else {
+                                        "🎁 今期の初回応募で 🪙50 ＋ 🎲サイコロ1個 を即プレゼント！"
+                                    },
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF5B21B6),
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        }
+
+                        item {
+                            OutlinedTextField(
+                                value = ideaName,
+                                onValueChange = { if (it.length <= 20) ideaName = it },
+                                label = { Text("キャラ名 *（例: タピオカ・サムライ）", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        item {
+                            OutlinedTextField(
+                                value = ideaMotif,
+                                onValueChange = { if (it.length <= 30) ideaMotif = it },
+                                label = { Text("モチーフ *（例: タピオカ × 武士）", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        item {
+                            Text("アイコン絵文字を選択:", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(emojiChoices) { em ->
+                                    FilterChip(
+                                        selected = ideaEmoji == em,
+                                        onClick = { ideaEmoji = em },
+                                        label = { Text(em, fontSize = 16.sp) }
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text("生息エリア:", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                listOf("街", "ジャングル").forEach { hab ->
+                                    FilterChip(
+                                        selected = ideaHabitat == hab,
+                                        onClick = { ideaHabitat = hab },
+                                        label = { Text(hab, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+                            Text("希望お供スキル:", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(skillChoices) { (key, label) ->
+                                    FilterChip(
+                                        selected = ideaSkillType == key,
+                                        onClick = { ideaSkillType = key },
+                                        label = { Text(label, fontSize = 10.sp) }
+                                    )
+                                }
+                            }
+                        }
+
+                        item {
+                            OutlinedTextField(
+                                value = ideaSkillName,
+                                onValueChange = { if (it.length <= 18) ideaSkillName = it },
+                                label = { Text("スキル名（例: ブラックパール斬り）", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        item {
+                            OutlinedTextField(
+                                value = ideaDesc,
+                                onValueChange = { if (it.length <= 120) ideaDesc = it },
+                                label = { Text("特徴・解説 *（120文字以内）", fontSize = 11.sp) },
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        item {
+                            OutlinedTextField(
+                                value = ideaAuthor,
+                                onValueChange = { if (it.length <= 16) ideaAuthor = it },
+                                label = { Text("考案者ニックネーム（図鑑に表示）", fontSize = 11.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        item {
+                            val canSubmit = ideaName.isNotBlank() && ideaMotif.isNotBlank() && ideaDesc.isNotBlank()
+                            Button(
+                                onClick = {
+                                    val msg = onSubmitIdea(
+                                        ideaName,
+                                        ideaEnglishName,
+                                        ideaHabitat,
+                                        ideaMotif,
+                                        ideaDesc,
+                                        ideaEmoji,
+                                        ideaSkillType,
+                                        ideaSkillName,
+                                        ideaAuthor
+                                    )
+                                    SfxManager.playVictory()
+                                    feedbackMsg = msg
+                                    ideaName = ""
+                                    ideaEnglishName = ""
+                                    ideaMotif = ""
+                                    ideaDesc = ""
+                                    ideaSkillName = ""
+                                    selectedTab = "投票"
+                                },
+                                enabled = canSubmit,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("🚀 このアイデアを応募する！", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("閉じる") }
+        }
+    )
+}
+
+@Composable
+fun PlayerMenuDialog(
+    stats: PlayerStats,
+    onSetCompanion: (String?) -> Unit,
+    onEquipWeapon: (String) -> Unit,
+    onUpgradeWithDuplicate: (String) -> String?,
+    onAdRetryUpgrade: (weaponId: String, onResult: (String) -> Unit) -> Unit,
+    onSelectTitle: (String?) -> Unit,
+    onOpenDex: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedTab by remember { mutableStateOf("お供") } // お供, 装備, 称号, アイテム
+    var feedbackMsg by remember { mutableStateOf<String?>(null) }
+    var failedRetryWeaponId by remember { mutableStateOf<String?>(null) }
+    var isUpgrading by remember { mutableStateOf(false) }
+    var upgradeStep by remember { mutableStateOf(0) }
+    var pendingUpgradeMsg by remember { mutableStateOf<String?>(null) }
+    var pendingRetryWeaponId by remember { mutableStateOf<String?>(null) }
+
+    fun finishMenuUpgradeEffect() {
+        val msg = pendingUpgradeMsg
+        feedbackMsg = msg
+        failedRetryWeaponId = pendingRetryWeaponId
+        pendingUpgradeMsg = null
+        pendingRetryWeaponId = null
+        isUpgrading = false
+        if (msg != null) {
+            if (msg.contains("失敗")) SfxManager.playUpgradeFail() else SfxManager.playUpgradeSuccess()
+        }
+    }
+
+    LaunchedEffect(isUpgrading) {
+        if (isUpgrading && pendingUpgradeMsg != null) {
+            for (s in 1..8) {
+                upgradeStep = s
+                SfxManager.playUpgradeTick(s)
+                delay(95L)
+            }
+            if (isUpgrading) finishMenuUpgradeEffect()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🎒 冒険者メニュー", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("Lv.${stats.level} / 🪙${stats.coins}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD97706))
+                }
+                Text(
+                    text = "称号: ${stats.dexTitle}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF7C3AED)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("お供", "装備", "称号", "アイテム").forEach { tab ->
+                        FilterChip(
+                            selected = selectedTab == tab,
+                            onClick = {
+                                selectedTab = tab
+                                feedbackMsg = null
+                                failedRetryWeaponId = null
+                            },
+                            label = { Text(tab, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (isUpgrading) {
+                    WeaponUpgradeEffectCard(
+                        step = upgradeStep,
+                        onSkip = { finishMenuUpgradeEffect() }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                } else {
+                    feedbackMsg?.let { msg ->
+                        val isFail = msg.contains("失敗")
+                        val isSuccess = msg.contains("成功")
+                        val cardBg = when {
+                            isSuccess -> Color(0xFFECFDF5)
+                            isFail -> Color(0xFFFEF2F2)
+                            else -> Color(0xFFEFF6FF)
+                        }
+                        val borderCol = when {
+                            isSuccess -> Color(0xFF10B981)
+                            isFail -> Color(0xFFEF4444)
+                            else -> Color(0xFF3B82F6)
+                        }
+                        val textCol = when {
+                            isSuccess -> Color(0xFF047857)
+                            isFail -> Color(0xFFB91C1C)
+                            else -> Color(0xFF1D4ED8)
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = cardBg),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.5.dp, borderCol, RoundedCornerShape(10.dp))
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text(msg, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = textCol)
+                                failedRetryWeaponId?.let { wId ->
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Button(
+                                        onClick = {
+                                            onAdRetryUpgrade(wId) { resultMsg ->
+                                                if (resultMsg.startsWith("🎬 広告リトライ")) {
+                                                    pendingUpgradeMsg = resultMsg
+                                                    pendingRetryWeaponId = null
+                                                    isUpgrading = true
+                                                } else {
+                                                    feedbackMsg = resultMsg
+                                                }
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            if (stats.hasAdSkipPass) "👑 パス特典で1回だけ即・再抽選（広告スキップ）"
+                                            else "🎬 動画広告を見て1回だけ無料で再抽選",
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+
+                when (selectedTab) {
+                    "お供" -> {
+                        val comp = stats.companionMonster
+                        Surface(
+                            color = Color(0xFFFFFBEB),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(10.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (comp != null) {
+                                    MonsterAvatar(monster = comp, size = 44.dp, borderWidth = 2.dp, emojiFontSize = 22.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val intimacy = stats.currentCompanionIntimacy
+                                        val pts = stats.currentCompanionIntimacyPoints
+                                        Text("現在のお供: ${comp.name}", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text(
+                                            "❤️親密度 $intimacy/$MAX_INTIMACY（次まで $pts/$INTIMACY_POINTS_PER_LEVEL pt）",
+                                            fontSize = 10.sp,
+                                            color = Color(0xFFDB2777)
+                                        )
+                                        Text(
+                                            "効果: ${companionSkillDesc(comp, intimacy)}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFB45309)
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            onSetCompanion(null)
+                                            feedbackMsg = "お供を外しました"
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp)
+                                    ) {
+                                        Text("外す", fontSize = 11.sp, color = Color(0xFFDC2626))
+                                    }
+                                } else {
+                                    Text(
+                                        "お供が設定されていません。下のリストから捕獲済みキャラを選んで同行させよう！",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF92400E)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val caughtList = (MasterData.brainrots + ALL_EX_MONSTERS)
+                            .filter { stats.caughtMonsterIds.contains(it.id) }
+                            .sortedWith(
+                                compareByDescending<BrainrotMonster> { it.id == stats.companionMonsterId }
+                                    .thenByDescending { stats.intimacyOf(it.id) }
+                                    .thenBy { if (it.isEx) 1000 + it.no else it.no }
+                            )
+
+                        if (caughtList.isEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("まだ捕獲したブレインロットがいません", fontSize = 12.sp, color = Color.Gray)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedButton(onClick = {
+                                    onDismiss()
+                                    onOpenDex()
+                                }) {
+                                    Text("📖 図鑑を見る", fontSize = 11.sp)
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.heightIn(max = 260.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(caughtList) { m ->
+                                    val isCurrent = stats.companionMonsterId == m.id
+                                    val intimacy = stats.intimacyOf(m.id)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(if (isCurrent) Color(0xFFFEF3C7) else Color.White, RoundedCornerShape(8.dp))
+                                            .border(
+                                                if (isCurrent) 2.dp else 1.dp,
+                                                if (isCurrent) Color(0xFFD97706) else Color.LightGray,
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable {
+                                                onSetCompanion(if (isCurrent) null else m.id)
+                                                feedbackMsg = if (isCurrent) "${m.name} をお供から外しました" else "⭐ ${m.name} をお供に設定しました！"
+                                            }
+                                            .padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        MonsterAvatar(monster = m, size = 40.dp, borderWidth = 1.5.dp, emojiFontSize = 20.sp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "${if (isCurrent) "⭐" else ""}[${m.rarity}] ${m.name}",
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                            Text(
+                                                "❤️$intimacy/$MAX_INTIMACY｜${companionSkillDesc(m, intimacy)}",
+                                                fontSize = 10.sp,
+                                                color = Color(0xFF4B5563)
+                                            )
+                                        }
+                                        Text(
+                                            text = if (isCurrent) "同行中" else "選ぶ",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isCurrent) Color(0xFFD97706) else MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "装備" -> {
+                        Surface(
+                            color = Color(0xFFEFF6FF),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFF3B82F6), RoundedCornerShape(10.dp))
+                        ) {
+                            val eq = stats.equippedWeapon
+                            val eqLv = stats.equippedWeaponUpgradeLevel
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "装備中: ${eq.emoji} ${eq.name}${if (eqLv > 0) " (+$eqLv)" else ""}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF1E3A8A)
+                                    )
+                                    Text(
+                                        "総合攻撃力 ATK: ${stats.totalAtk}（素手${stats.baseAtk} + 武器${eq.atkBonus + stats.equippedWeaponUpgrade} + お供${stats.companionAtkBonus}）",
+                                        fontSize = 10.sp,
+                                        color = Color(0xFF374151)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("所持武器一覧（タップで装備変更）", fontSize = 11.sp, color = Color.Gray)
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        val ownedList = MasterData.weapons.filter { stats.ownedWeaponIds.contains(it.id) }
+                            .sortedByDescending { it.atkBonus + stats.weaponUpgradeAtkOf(it.id) }
+
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(ownedList) { w ->
+                                val isEquipped = stats.equippedWeaponId == w.id
+                                val upgLv = stats.weaponUpgradeLevelOf(w.id)
+                                val totalWAtk = w.atkBonus + stats.weaponUpgradeAtkOf(w.id)
+                                val dupCount = stats.weaponDuplicateCountOf(w.id)
+                                val rate = weaponUpgradeSuccessRate(w.rarity, upgLv)
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isEquipped) Color(0xFFEFF6FF) else Color.White, RoundedCornerShape(8.dp))
+                                        .border(
+                                            width = if (isEquipped) 2.dp else 1.dp,
+                                            color = if (isEquipped) MaterialTheme.colorScheme.primary else Color.LightGray,
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            onEquipWeapon(w.id)
+                                            feedbackMsg = "⚔️ 「${w.name}」を装備しました！"
+                                        }
+                                        .padding(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(w.emoji, fontSize = 22.sp, modifier = Modifier.padding(end = 8.dp))
+                                            Column {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        "[${w.rarity}] ",
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 12.sp,
+                                                        color = rarityColorCompose(w.rarity)
+                                                    )
+                                                    Text(
+                                                        if (upgLv > 0) "${w.name} (+$upgLv)" else w.name,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.sp
+                                                    )
+                                                }
+                                                val dupLabel = if (dupCount > 0) " / 余剰:${dupCount}本" else ""
+                                                Text("ATK +$totalWAtk$dupLabel｜${w.desc}", fontSize = 10.sp, color = Color.Gray)
+                                            }
+                                        }
+                                        if (isEquipped) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("装備中", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (dupCount > 0 && upgLv < MAX_WEAPON_UPGRADE_LEVEL) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        OutlinedButton(
+                                            onClick = {
+                                                val msg = onUpgradeWithDuplicate(w.id)
+                                                if (msg != null) {
+                                                    pendingUpgradeMsg = msg
+                                                    pendingRetryWeaponId = if (msg.startsWith("💥")) w.id else null
+                                                    isUpgrading = true
+                                                }
+                                            },
+                                            enabled = !isUpgrading,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                "🔨 同じ武器で強化 (残${dupCount}本 / 成功率${rate}%)",
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "称号" -> {
+                        Text(
+                            "解放済みの称号から好きなものをセットできます（現在 ${stats.unlockedTitles.size}個解放）",
+                            fontSize = 11.sp,
+                            color = Color.Gray
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val titles = stats.unlockedTitles
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 280.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(titles) { title ->
+                                val isCurrentTitle = stats.dexTitle == title
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isCurrentTitle) Color(0xFFF3E8FF) else Color.White, RoundedCornerShape(8.dp))
+                                        .border(
+                                            if (isCurrentTitle) 2.dp else 1.dp,
+                                            if (isCurrentTitle) Color(0xFF7C3AED) else Color.LightGray,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            onSelectTitle(title)
+                                            feedbackMsg = "🏅 称号を「$title」に変更しました！"
+                                        }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = if (isCurrentTitle) Color(0xFF6D28D9) else Color(0xFF1F2937)
+                                    )
+                                    Text(
+                                        text = if (isCurrentTitle) "設定中" else "変更する",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrentTitle) Color(0xFF7C3AED) else Color.Gray
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    "アイテム" -> {
+                        val itemRows = listOf(
+                            Triple("☕ カプチーノ回復薬", "バトル中にHPを全回復する", "${stats.potionCount}個"),
+                            Triple("🌶️ 激辛タバスコ", "バトル中ずっと攻撃力1.5倍", "${stats.tabascoCount}個"),
+                            Triple("⚡ スタン・ホットスポット", "次の敵の反撃を1ターン封じる", "${stats.stunCount}個"),
+                            Triple("🎲 お散歩すごろくサイコロ", "500歩ごとに獲得・すごろくで使用", "${stats.sugorokuDice}個"),
+                            Triple("🧭 未取得レーダー", "次の探索で未登録キャラ確定", if (stats.nextUncaughtRadar) "セット中" else "なし"),
+                            Triple("✨ レア呼び寄せおこう", "次の探索でSR/SSR確定", if (stats.nextRareIncense) "セット中" else "なし"),
+                            Triple("🗺️ 生息地フィルター", "次の探索エリアを指定", stats.nextHabitatFilter ?: "なし"),
+                            Triple("👟 爆速スニーカーオイル", "バトル報酬コイン2倍効果", if (stats.xpBoostBattlesLeft > 0) "残${stats.xpBoostBattlesLeft}戦" else "なし"),
+                            Triple("👑 広告スキップ＆快適パス", "広告なし再抽選＆復活・XP+20%・探索30分", if (stats.hasAdSkipPass) "有効中" else "未購入")
+                        )
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 290.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(itemRows) { (name, desc, countText) ->
+                                val isActive = countText != "0個" && countText != "なし" && countText != "未購入"
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(if (isActive) Color(0xFFECFDF5) else Color(0xFFF9FAFB), RoundedCornerShape(8.dp))
+                                        .border(1.dp, if (isActive) Color(0xFF10B981) else Color.LightGray, RoundedCornerShape(8.dp))
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(name, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text(desc, fontSize = 10.sp, color = Color.Gray)
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = countText,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp,
+                                        color = if (isActive) Color(0xFF047857) else Color.Gray
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("閉じる") }
+        }
+    )
+}
 
 @Composable
 private fun WeaponUpgradeEffectCard(
@@ -393,10 +1274,15 @@ fun WeaponGachaDialog(
 
     LaunchedEffect(isRolling) {
         if (isRolling && pendingPulledList.isNotEmpty()) {
-            for (step in 1..10) {
+            for (step in 1..16) {
                 rollingStep = step
                 SfxManager.playGachaTick(step)
-                delay(105L)
+                val waitMs = when {
+                    step <= 6 -> 85L
+                    step <= 11 -> 115L
+                    else -> 150L
+                }
+                delay(waitMs)
             }
             val finalResults = pendingPulledList
             lastPulledList = finalResults
@@ -460,41 +1346,103 @@ fun WeaponGachaDialog(
                 if (isRolling && pendingPulledList.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     val topRarity = highestRarityOf(pendingPulledList)
-                    val revealColor = if (rollingStep >= 7) rarityColorCompose(topRarity) else Color(0xFF3B82F6)
-                    val spinIcons = listOf("✨", "⚔️", "🌟", "💎", "🔥", "⚡")
-                    val icon = spinIcons[rollingStep % spinIcons.size]
-                    val hypeText = when {
-                        rollingStep >= 8 && topRarity == "SSR" -> "🌈 激アツ！！金色の光が溢れ出す…！！"
-                        rollingStep >= 8 && topRarity == "SR"  -> "🟣 紫のオーラが輝いている…！"
-                        else -> "抽選中… $icon"
+                    // 段階昇格演出：青(1-5) → 金(6-10) → 虹/確定昇格(11-16)
+                    val stageLevel = when {
+                        rollingStep <= 5 -> 1
+                        rollingStep <= 10 -> if (topRarity in listOf("SR", "SSR")) 2 else 1
+                        else -> when (topRarity) {
+                            "SSR" -> 3
+                            "SR"  -> 2
+                            else  -> 1
+                        }
                     }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = revealColor.copy(alpha = 0.14f)),
+                    val isReversal = (rollingStep == 6 && stageLevel >= 2) || (rollingStep == 11 && stageLevel == 3)
+                    val stageBrush = when (stageLevel) {
+                        3 -> Brush.linearGradient(
+                            listOf(
+                                Color(0xFFEF4444),
+                                Color(0xFFF59E0B),
+                                Color(0xFF10B981),
+                                Color(0xFF3B82F6),
+                                Color(0xFFA855F7)
+                            )
+                        )
+                        2 -> Brush.linearGradient(listOf(Color(0xFFB45309), Color(0xFFF59E0B), Color(0xFFFDE047)))
+                        else -> Brush.linearGradient(listOf(Color(0xFF1E3A8A), Color(0xFF2563EB), Color(0xFF38BDF8)))
+                    }
+                    val stageBorder = when (stageLevel) {
+                        3 -> Color(0xFFFDE047)
+                        2 -> Color(0xFFF59E0B)
+                        else -> Color(0xFF60A5FA)
+                    }
+                    val orbIcons = when (stageLevel) {
+                        3 -> listOf("🌈", "👑", "💎", "✨", "🔥", "⚡")
+                        2 -> listOf("🌟", "✨", "⚔️", "💛", "🔥")
+                        else -> listOf("🔮", "💠", "✨", "⚔️")
+                    }
+                    val orbIcon = orbIcons[rollingStep % orbIcons.size]
+                    val cutInTitle = when {
+                        isReversal && stageLevel == 3 -> "⚡ 昇格カットイン！！虹色オーブ覚醒！！ ⚡"
+                        isReversal && stageLevel == 2 -> "✨ 昇格演出！！黄金の輝きへ変化！！ ✨"
+                        rollingStep >= 13 && topRarity == "SSR" -> "🌈【SSR確定】伝説の武器が降臨する…！！"
+                        rollingStep >= 13 && topRarity == "SR"  -> "🌟【SR以上確定】強い魔力を感じる…！！"
+                        stageLevel == 3 -> "🌈 虹色の奔流が溢れ出す！！"
+                        stageLevel == 2 -> "✨ 金色のオーラが共鳴している…！"
+                        else -> "🔮 召喚陣に魔力をチャージ中…"
+                    }
+                    val pulseScale = if (rollingStep % 2 == 0) 1.0f else 0.85f
+
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(2.dp, revealColor, RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(stageBrush)
+                            .border(if (stageLevel == 3) 3.dp else 2.dp, stageBorder, RoundedCornerShape(14.dp))
+                            .padding(14.dp)
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(icon, fontSize = 36.sp)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = hypeText,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = revealColor
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if (stageLevel >= 2) "✨" else "🔹", fontSize = 18.sp)
+                                Box(
+                                    modifier = Modifier
+                                        .size((54 * pulseScale).dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.25f))
+                                        .border(2.dp, Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(orbIcon, fontSize = 30.sp)
+                                }
+                                Text(if (stageLevel >= 2) "✨" else "🔹", fontSize = 18.sp)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = cutInTitle,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (stageLevel == 3) Color(0xFFFDE047) else Color.White,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                             Spacer(modifier = Modifier.height(6.dp))
                             LinearProgressIndicator(
-                                progress = { rollingStep / 10f },
-                                color = revealColor,
-                                modifier = Modifier.fillMaxWidth().height(6.dp)
+                                progress = { rollingStep / 16f },
+                                color = Color.White,
+                                trackColor = Color.Black.copy(alpha = 0.3f),
+                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape)
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             TextButton(
                                 onClick = {
                                     val finalResults = pendingPulledList
@@ -505,7 +1453,7 @@ fun WeaponGachaDialog(
                                 },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             ) {
-                                Text("スキップ >>", fontSize = 11.sp)
+                                Text("演出スキップ >>", fontSize = 11.sp, color = Color.White)
                             }
                         }
                     }
@@ -1174,6 +2122,168 @@ fun BrainrotDexDialog(
 }
 
 @Composable
+@Composable
+private fun PixelMonsterCanvas(monster: BrainrotMonster, isHitFlash: Boolean, modifier: Modifier = Modifier) {
+    // 16x16 レトロRPG風ドット絵スプライトをキャラの属性・モチーフに応じて自動描画
+    val primaryColor = rarityColorCompose(monster.rarity)
+    val subColor = when (monster.habitat) {
+        "街" -> Color(0xFFF59E0B)
+        "ジャングル" -> Color(0xFF10B981)
+        else -> Color(0xFFA855F7)
+    }
+    val spriteType = when {
+        monster.id.contains("boss") || monster.no == 67 -> "BOSS"
+        monster.motif.contains("サメ") || monster.motif.contains("シャチ") || monster.motif.contains("イルカ") || monster.motif.contains("クジラ") -> "SHARK"
+        monster.motif.contains("カップ") || monster.motif.contains("カプチーノ") || monster.motif.contains("エスプレッソ") || monster.motif.contains("トイレ") -> "CUP"
+        monster.motif.contains("サフール") || monster.motif.contains("丸太") || monster.motif.contains("サボテン") -> "LOG"
+        monster.motif.contains("ワニ") || monster.motif.contains("ドラゴン") || monster.motif.contains("恐竜") -> "DRAGON"
+        else -> "BEAST"
+    }
+
+    val pattern = remember(spriteType) {
+        when (spriteType) {
+            "BOSS" -> listOf(
+                "....PPPPPPPP....",
+                "..PPYYYYYYYYPP..",
+                ".PPYYWWPPWWYYPP.",
+                ".PYYYKKPPKKYYYP.",
+                "PPYYYYYYYYYYYYPP",
+                "PPYYPPPPPPPPYYPP",
+                ".PPYYYYYYYYYYPP.",
+                "..PPPPYYYYPPPP..",
+                ".BBBBBBBBBBBBBB.",
+                "BBYYBBBBBBBBYYBB",
+                "BB..BBBBBBBB..BB",
+                "....BBBBBBBB....",
+                "...BBB....BBB...",
+                "..BBBB....BBBB..",
+                ".YYYYY....YYYYY.",
+                "................"
+            )
+            "SHARK" -> listOf(
+                ".......BB.......",
+                "......BBBB......",
+                "....BBBBBBBB....",
+                "..BBBBBBBBBBBB..",
+                ".BBBBWWBBBBBBBB.",
+                "BBBBBWKBBBBBBBBB",
+                "BBBBBBBBBBBBBBBB",
+                "BBBBWWWWWWWWBBBB",
+                ".BBBBWW..WWBBBB.",
+                "..BBBBBBBBBBBB..",
+                "...BBB.BB.BBB...",
+                "...BBB.BB.BBB...",
+                "..WWWW.WW.WWWW..",
+                ".WWWWWWWWWWWWWW.",
+                "................",
+                "................"
+            )
+            "CUP" -> listOf(
+                ".....WWWWWW.....",
+                "....WWWWWWWW....",
+                "...BBBBBBBBBB...",
+                "..BBBBBBBBBBBB..",
+                "..BBWWBBBBWWBB..",
+                "..BBWKBBBBWKBB..",
+                "..BBBBBBBBBBBB..",
+                "..BBBBWWWWBBBB..",
+                "...BBBBBBBBBB...",
+                "....BBBBBBBB....",
+                ".....PPPPPP.....",
+                "....PPPPPPPP....",
+                "...PPPPPPPPPP...",
+                "....SS....SS....",
+                "...WWW....WWW...",
+                "................"
+            )
+            "LOG" -> listOf(
+                "....BBBBBBBB....",
+                "...BBBBBBBBBB...",
+                "...BBBBBBBBBB...",
+                "...BBWWBBWWBB...",
+                "...BBWKBBWKBB...",
+                "...BBBBBBBBBB...",
+                ".BBBBWWWWWWBBBB.",
+                "BB.BBBBBBBBBB.BB",
+                "BB.BBBBBBBBBB.BB",
+                "...BBBBBBBBBB...",
+                "...BBBBBBBBBB...",
+                "....BBBBBBBB....",
+                "....BB....BB....",
+                "...WWW....WWW...",
+                "..YYYY....YYYY..",
+                "................"
+            )
+            "DRAGON" -> listOf(
+                ".PP..........PP.",
+                "PPP..BBBBBB..PPP",
+                "PPP.BBBBBBBB.PPP",
+                ".PP.BBWWBBWW.PP.",
+                "..P.BBWKBBWK.P..",
+                "....BBBBBBBB....",
+                "...BBBBWWWWBB...",
+                "..BBBBBBBBBBBB..",
+                ".BBBBPPPPPPBBBB.",
+                ".BBBBBBBBBBBBBB.",
+                "..BBBBBBBBBBBB..",
+                "...BBBB..BBBB...",
+                "...BBB....BBB...",
+                "..YYYY....YYYY..",
+                "................",
+                "................"
+            )
+            else -> listOf(
+                "...BB......BB...",
+                "..BBBB....BBBB..",
+                "..BBBBBBBBBBBB..",
+                ".BBBBBBBBBBBBBB.",
+                ".BBBWWBBBBWWBBB.",
+                ".BBBWKBBBBWKBBB.",
+                ".BBBBBBBBBBBBBB.",
+                "..BBBBWWWWBBBB..",
+                "...BBBBBBBBBB...",
+                "..BBBBPPPPBBBB..",
+                "..BBBBPPPPBBBB..",
+                "...BBBBBBBBBB...",
+                "...BBB....BBB...",
+                "..BBBB....BBBB..",
+                ".YYYYY....YYYYY.",
+                "................"
+            )
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val cols = 16
+        val rows = 16
+        val cellW = size.width / cols
+        val cellH = size.height / rows
+        for (r in 0 until rows) {
+            val rowStr = pattern[r]
+            for (c in 0 until cols) {
+                val ch = rowStr[c]
+                if (ch == '.') continue
+                val baseCol = when (ch) {
+                    'B' -> primaryColor
+                    'P' -> subColor
+                    'W' -> Color.White
+                    'K' -> Color(0xFF111827)
+                    'Y' -> Color(0xFFFACC15)
+                    'S' -> Color(0xFFFDE68A)
+                    else -> primaryColor
+                }
+                val finalCol = if (isHitFlash) Color.White else baseCol
+                drawRect(
+                    color = finalCol,
+                    topLeft = Offset(c * cellW, r * cellH),
+                    size = Size(cellW + 0.5f, cellH + 0.5f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun BattleDialog(
     spawn: FieldSpawn,
     playerStats: PlayerStats,
@@ -1186,41 +2296,61 @@ fun BattleDialog(
     var monsterHp by remember { mutableStateOf(monster.maxHp) }
     var isAtkBoosted by remember { mutableStateOf(false) }
     var isEnemyStunned by remember { mutableStateOf(false) }
-    var battleLog by remember { mutableStateOf("野生の ${monster.name} があらわれた！") }
+    var battleLog by remember { mutableStateOf("▶ ${monster.name} が あらわれた！
+コマンドを えらんでください。") }
     var battleState by remember { mutableStateOf("FIGHTING") }
     var isAutoBattle by remember { mutableStateOf(false) }
+    var hitFlashTick by remember { mutableStateOf(0) }
+    var isFlashing by remember { mutableStateOf(false) }
     val isAlreadyCaught = playerStats.caughtMonsterIds.contains(monster.id)
+
+    LaunchedEffect(hitFlashTick) {
+        if (hitFlashTick > 0) {
+            isFlashing = true
+            delay(110L)
+            isFlashing = false
+        }
+    }
 
     fun performTurn(isSpecial: Boolean) {
         if (battleState != "FIGHTING") return
         SfxManager.playAttack()
 
-        val hit = if (isSpecial) Random.nextInt(100) < 70 else true
+        val hit = if (isSpecial) Random.nextInt(100) < 75 else true
         val dmg = if (!hit) {
             0
         } else {
             val base = playerStats.totalAtk * (if (isAtkBoosted) 1.5 else 1.0)
-            val mult = if (isSpecial) 1.7 else 1.0
+            val mult = if (isSpecial) 1.75 else 1.0
             ((base * mult) * Random.nextDouble(0.85, 1.15)).roundToInt().coerceAtLeast(1)
         }
+
+        if (dmg > 0) hitFlashTick += 1
 
         val nextMonsterHp = (monsterHp - dmg).coerceAtLeast(0)
         monsterHp = nextMonsterHp
 
         if (nextMonsterHp <= 0) {
             val coinBase = (monster.rewardCoins * 0.6 * (1.0 + playerStats.companionCoinPercent / 100.0)).roundToInt().coerceAtLeast(1)
-            val coinPreview = if (playerStats.xpBoostBattlesLeft > 0) "${coinBase * 2}🪙 (2倍!)" else "${coinBase}🪙"
-            battleLog = "${playerStats.equippedWeapon.name} で ${dmg} ダメージ！\n勝利！ ${monster.name} をゲットした！\n(+$coinPreview)"
+            val coinPreview = if (playerStats.xpBoostBattlesLeft > 0) "${coinBase * 2}G (2倍!)" else "${coinBase}G"
+            battleLog = "▶ ${playerStats.equippedWeapon.name}の こうげき！ ${dmg}の ダメージ！
+▶ ${monster.name}を たおした！
+▶ ${coinPreview}と ずかんデータを てにいれた！"
             battleState = "WIN"
             SfxManager.playVictory()
             return
         }
 
-        val attackText = if (hit) "${playerStats.equippedWeapon.name} で ${dmg} ダメージ！" else "ひっさつわざが外れた！"
+        val attackText = if (hit) {
+            "▶ ${playerStats.equippedWeapon.name}の こうげき！ ${dmg}の ダメージ！"
+        } else {
+            "▶ かいしんのいちげきは ミス！ ダメージを あたえられない！"
+        }
 
         if (isEnemyStunned) {
             isEnemyStunned = false
-            battleLog = "$attackText\n⚡ ${monster.name} はしびれて動けない！"
+            battleLog = "$attackText
+▶ ${monster.name}は しびれて うごけない！"
             return
         }
 
@@ -1229,15 +2359,20 @@ fun BattleDialog(
         playerHp = nextPlayerHp
 
         if (nextPlayerHp <= 0) {
-            battleLog = "$attackText\n${monster.name} の反撃で ${enemyDmg} ダメージ…\n負けてしまった！武器を強くして再挑戦しよう。"
+            battleLog = "$attackText
+▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージ！
+▶ あなたは ちからつきた……"
             battleState = "LOSE"
         } else if (playerStats.companionRegen > 0 && nextPlayerHp < playerStats.maxHp) {
             val healedHp = (nextPlayerHp + playerStats.companionRegen).coerceAtMost(playerStats.maxHp)
             playerHp = healedHp
-            val compEmoji = playerStats.companionMonster?.emoji ?: "⭐"
-            battleLog = "$attackText\n${monster.name} の反撃！ ${enemyDmg} ダメージ！\n$compEmoji お供のスキルで HP +${playerStats.companionRegen} 回復！"
+            val compName = playerStats.companionMonster?.name ?: "おとも"
+            battleLog = "$attackText
+▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージ！
+▶ ${compName}の スキルで HPが ${playerStats.companionRegen} かいふく！"
         } else {
-            battleLog = "$attackText\n${monster.name} の反撃！ ${enemyDmg} ダメージを受けた！"
+            battleLog = "$attackText
+▶ ${monster.name}の はんげき！ ${enemyDmg}の ダメージを うけた！"
         }
     }
 
@@ -1250,155 +2385,268 @@ fun BattleDialog(
         }
     }
 
+    val dqBlack = Color(0xFF0B0F19)
+    val dqPanel = Color(0xFF111827)
+    val dqBorder = Color(0xFFF8FAFC)
+    val hpRatio = (playerHp.toFloat() / playerStats.maxHp.toFloat()).coerceIn(0f, 1f)
+    val statusTextColor = when {
+        hpRatio <= 0.25f -> Color(0xFFF87171) // 瀕死：赤文字
+        hpRatio <= 0.5f  -> Color(0xFFFACC15) // 注意：黄文字
+        else             -> Color.White
+    }
+
     AlertDialog(
         onDismissRequest = { if (battleState != "WIN") onEscapeOrLose() else onWin(false) },
+        containerColor = dqBlack,
+        titleContentColor = Color.White,
+        textContentColor = Color.White,
         title = {
-            Text("⚔️ [${monster.rarity}] ${monster.name}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            // ドラクエ風 上部ステータスウィンドウ
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(dqPanel, RoundedCornerShape(8.dp))
+                    .border(2.dp, dqBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val buffTag = if (isAtkBoosted) " [攻UP]" else ""
+                    Text(
+                        text = "ゆうしゃ Lv.${playerStats.level}$buffTag",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = statusTextColor
+                    )
+                    Text(
+                        text = "HP $playerHp/${playerStats.maxHp}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = statusTextColor
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "ぶき: ${playerStats.equippedWeapon.name}",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFF93C5FD)
+                    )
+                    Text(
+                        text = "ATK ${playerStats.totalAtk}",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFFDE047)
+                    )
+                }
+            }
         },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MonsterAvatar(monster = monster, size = 84.dp, borderWidth = 3.dp, emojiFontSize = 42.sp)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("${monster.habitat}タイプ / ${monster.motif}", fontSize = 11.sp, color = Color.Gray)
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        if (isEnemyStunned) "${monster.name} ⚡" else monster.name,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text("HP: $monsterHp / ${monster.maxHp}", fontSize = 12.sp)
+                // ドット絵モンスター出現ステージ
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(146.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF090D16), Color(0xFF1E293B), Color(0xFF0F172A))
+                            ),
+                            RoundedCornerShape(8.dp)
+                        )
+                        .border(2.dp, dqBorder, RoundedCornerShape(8.dp))
+                        .padding(8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "[${monster.rarity}] ${monster.name}${if (isEnemyStunned) " ⚡" else ""}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        PixelMonsterCanvas(
+                            monster = monster,
+                            isHitFlash = isFlashing,
+                            modifier = Modifier.size(84.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(0.82f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("HP", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFFCA5A5))
+                            LinearProgressIndicator(
+                                progress = { (monsterHp.toFloat() / monster.maxHp.toFloat()).coerceIn(0f, 1f) },
+                                color = Color(0xFFEF4444),
+                                trackColor = Color(0xFF374151),
+                                modifier = Modifier.weight(1f).height(7.dp)
+                            )
+                            Text(
+                                text = "$monsterHp/${monster.maxHp}",
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
-                LinearProgressIndicator(
-                    progress = { monsterHp.toFloat() / monster.maxHp.toFloat() },
-                    color = Color(0xFFEF4444),
-                    modifier = Modifier.fillMaxWidth().height(8.dp)
-                )
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    val buffTag = if (isAtkBoosted) " 🌶️1.5x" else ""
-                    Text("自分 (Lv.${playerStats.level} ${playerStats.equippedWeapon.emoji}$buffTag)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("HP: $playerHp / ${playerStats.maxHp}", fontSize = 12.sp)
-                }
-                LinearProgressIndicator(
-                    progress = { playerHp.toFloat() / playerStats.maxHp.toFloat() },
-                    color = Color(0xFF22C55E),
-                    modifier = Modifier.fillMaxWidth().height(8.dp)
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                // ドラクエ風 メッセージウィンドウ
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 68.dp)
+                        .background(dqPanel, RoundedCornerShape(8.dp))
+                        .border(2.dp, dqBorder, RoundedCornerShape(8.dp))
+                        .padding(10.dp)
                 ) {
                     Text(
                         text = battleLog,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(10.dp)
+                        lineHeight = 17.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color.White
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
+                // ドラクエ風 コマンドウィンドウ
                 if (battleState == "FIGHTING") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(dqPanel, RoundedCornerShape(8.dp))
+                            .border(2.dp, dqBorder, RoundedCornerShape(8.dp))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Button(
-                            onClick = { performTurn(isSpecial = false) },
-                            enabled = !isAutoBattle,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                        ) {
-                            Text("こうげき", fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = { performTurn(isSpecial = true) },
-                            enabled = !isAutoBattle,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                        ) {
-                            Text("ひっさつ", fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = { isAutoBattle = !isAutoBattle },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isAutoBattle) Color(0xFF16A34A) else Color(0xFF4B5563)
-                            ),
-                            modifier = Modifier.weight(0.9f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
-                        ) {
-                            Text(if (isAutoBattle) "🤖ON" else "🤖オート", fontSize = 11.sp)
-                        }
-                    }
-
-                    if (isAlreadyCaught) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(
-                            onClick = {
-                                isAutoBattle = false
-                                while (battleState == "FIGHTING") {
-                                    performTurn(isSpecial = false)
-                                }
-                            },
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(vertical = 4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("⚡ 取得済みのため戦闘をスキップ", fontSize = 11.sp)
+                            Button(
+                                onClick = { performTurn(isSpecial = false) },
+                                enabled = !isAutoBattle,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF1D4ED8),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                            ) {
+                                Text("▶ たたかう", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = { performTurn(isSpecial = true) },
+                                enabled = !isAutoBattle,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFB45309),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                            ) {
+                                Text("▶ とくぎ", fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = { isAutoBattle = !isAutoBattle },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isAutoBattle) Color(0xFF15803D) else Color(0xFF374151),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(0.95f),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                            ) {
+                                Text(if (isAutoBattle) "▶ AI:ON" else "▶ AI:OFF", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                        // どうぐコマンド行
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onConsumeItem("potion")
+                                    playerHp = playerStats.maxHp
+                                    battleLog = "▶ カプチーノかいふくやくを つかった！
+▶ HPが ぜんかいふく した！"
+                                },
+                                enabled = playerStats.potionCount > 0 && playerHp < playerStats.maxHp,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                            ) {
+                                Text("☕やく(${playerStats.potionCount})", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color.White)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onConsumeItem("tabasco")
+                                    isAtkBoosted = true
+                                    battleLog = "▶ げきからタバスコを つかった！
+▶ こうげきりょくが 1.5ばいに あがった！"
+                                },
+                                enabled = playerStats.tabascoCount > 0 && !isAtkBoosted,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                            ) {
+                                Text("🌶️強化(${playerStats.tabascoCount})", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color.White)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onConsumeItem("stun")
+                                    isEnemyStunned = true
+                                    battleLog = "▶ スタン・ホットスポットを はなった！
+▶ てきの うごきを ふうじた！"
+                                },
+                                enabled = playerStats.stunCount > 0 && !isEnemyStunned,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
+                            ) {
+                                Text("⚡マヒ(${playerStats.stunCount})", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color.White)
+                            }
+                        }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                onConsumeItem("potion")
-                                playerHp = playerStats.maxHp
-                                battleLog = "☕ カプチーノ回復薬を飲んだ！HPが全回復！"
-                            },
-                            enabled = playerStats.potionCount > 0 && playerHp < playerStats.maxHp,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
-                        ) {
-                            Text("☕回復(${playerStats.potionCount})", fontSize = 10.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                onConsumeItem("tabasco")
-                                isAtkBoosted = true
-                                battleLog = "🌶️ 激辛タバスコを使用！この戦闘中ずっと攻撃力1.5倍！"
-                            },
-                            enabled = playerStats.tabascoCount > 0 && !isAtkBoosted,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
-                        ) {
-                            Text("🌶️強化(${playerStats.tabascoCount})", fontSize = 10.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                onConsumeItem("stun")
-                                isEnemyStunned = true
-                                battleLog = "⚡ スタン・ホットスポット発動！次の敵の反撃を封じる！"
-                            },
-                            enabled = playerStats.stunCount > 0 && !isEnemyStunned,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
-                        ) {
-                            Text("⚡スタン(${playerStats.stunCount})", fontSize = 10.sp)
+                        if (isAlreadyCaught) {
+                            OutlinedButton(
+                                onClick = {
+                                    isAutoBattle = false
+                                    while (battleState == "FIGHTING") {
+                                        performTurn(isSpecial = false)
+                                    }
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                Text("⚡ ずかんとうろくずみ（いっきに けっちゃく）", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = Color(0xFF93C5FD))
+                            }
                         }
                     }
                 }
@@ -1407,17 +2655,30 @@ fun BattleDialog(
         confirmButton = {
             when (battleState) {
                 "WIN" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onWin(false) }) { Text("閉じる") }
-                    Button(onClick = { onWin(true) }) { Text("図鑑へ") }
+                    TextButton(onClick = { onWin(false) }) {
+                        Text("▶ とじる", fontFamily = FontFamily.Monospace, color = Color.White)
+                    }
+                    Button(
+                        onClick = { onWin(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                    ) {
+                        Text("▶ ずかんをみる", fontFamily = FontFamily.Monospace, color = Color.White)
+                    }
                 }
-                "LOSE" -> Button(onClick = onEscapeOrLose) { Text("撤退する") }
-                else -> TextButton(onClick = onEscapeOrLose) { Text("にげる") }
+                "LOSE" -> Button(
+                    onClick = onEscapeOrLose,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) {
+                    Text("▶ まちへ もどる", fontFamily = FontFamily.Monospace, color = Color.White)
+                }
+                else -> TextButton(onClick = onEscapeOrLose) {
+                    Text("▶ にげる", fontFamily = FontFamily.Monospace, color = Color(0xFFCBD5E1))
+                }
             }
         }
     )
 }
 
-@Composable
 fun DebugModeDialog(
     stats: PlayerStats,
     onSetLevel: (Int) -> Unit,
@@ -2092,6 +3353,76 @@ fun SaveRouteDialog(
 
 
 @Composable
+private fun SugorokuTownBackground(modifier: Modifier = Modifier) {
+    // 俯瞰の街並み背景（道路・横断歩道・緑地・赤い屋根の建物・広場ベンチ）
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        // ベースの芝生・街区グリーン
+        drawRect(color = Color(0xFF4ADE80), size = size)
+
+        // 外周のアスファルト道路＆中央縦横ストリート
+        val roadCol = Color(0xFF374151)
+        val sidewalkCol = Color(0xFF9CA3AF)
+        val roadW = w * 0.14f
+
+        // 外周歩道＆道路
+        drawRect(color = sidewalkCol, topLeft = Offset(w * 0.04f, h * 0.03f), size = Size(w * 0.92f, h * 0.94f))
+        drawRect(color = roadCol, topLeft = Offset(w * 0.06f, h * 0.05f), size = Size(w * 0.88f, h * 0.90f))
+
+        // 中央の街区島（芝生＋広場タイル）
+        drawRect(color = Color(0xFF22C55E), topLeft = Offset(w * 0.18f, h * 0.16f), size = Size(w * 0.64f, h * 0.68f))
+        drawRect(color = Color(0xFFE5E7EB), topLeft = Offset(w * 0.24f, h * 0.22f), size = Size(w * 0.52f, h * 0.56f))
+
+        // 白線（破線）
+        val dashCol = Color.White.copy(alpha = 0.75f)
+        for (i in 0..8) {
+            val x = w * (0.12f + i * 0.09f)
+            drawRect(color = dashCol, topLeft = Offset(x, h * 0.095f), size = Size(w * 0.04f, 3f))
+            drawRect(color = dashCol, topLeft = Offset(x, h * 0.90f), size = Size(w * 0.04f, 3f))
+        }
+        for (j in 0..8) {
+            val y = h * (0.14f + j * 0.085f)
+            drawRect(color = dashCol, topLeft = Offset(w * 0.115f, y), size = Size(3f, h * 0.035f))
+            drawRect(color = dashCol, topLeft = Offset(w * 0.88f, y), size = Size(3f, h * 0.035f))
+        }
+
+        // 横断歩道
+        for (k in 0..4) {
+            drawRect(color = Color.White, topLeft = Offset(w * 0.20f, h * (0.055f + k * 0.016f)), size = Size(w * 0.05f, 3f))
+            drawRect(color = Color.White, topLeft = Offset(w * 0.75f, h * (0.865f + k * 0.016f)), size = Size(w * 0.05f, 3f))
+        }
+
+        // 赤い屋根の建物・カフェ（左上・右上・左下・右下コーナー）
+        val roofRed = Color(0xFFDC2626)
+        val roofDark = Color(0xFF991B1B)
+        val treeDark = Color(0xFF15803D)
+        val treeLight = Color(0xFF86EFAC)
+
+        // 上側建物
+        drawRect(color = roofDark, topLeft = Offset(w * 0.42f, h * 0.005f), size = Size(w * 0.16f, h * 0.045f))
+        drawRect(color = roofRed, topLeft = Offset(w * 0.43f, h * 0.005f), size = Size(w * 0.14f, h * 0.038f))
+
+        // 下側建物＆パラソル広場
+        drawRect(color = roofDark, topLeft = Offset(w * 0.42f, h * 0.95f), size = Size(w * 0.16f, h * 0.045f))
+        drawRect(color = roofRed, topLeft = Offset(w * 0.43f, h * 0.955f), size = Size(w * 0.14f, h * 0.038f))
+
+        // 街路樹（丸い木々）
+        val treePositions = listOf(
+            Offset(w * 0.30f, h * 0.025f), Offset(w * 0.35f, h * 0.025f),
+            Offset(w * 0.65f, h * 0.025f), Offset(w * 0.70f, h * 0.025f),
+            Offset(w * 0.30f, h * 0.975f), Offset(w * 0.35f, h * 0.975f),
+            Offset(w * 0.65f, h * 0.975f), Offset(w * 0.70f, h * 0.975f)
+        )
+        treePositions.forEach { pos ->
+            drawCircle(color = treeDark, radius = 11f, center = pos)
+            drawCircle(color = treeLight, radius = 6f, center = Offset(pos.x - 2f, pos.y - 2f))
+        }
+    }
+}
+
+@Composable
 fun SugorokuEventDialog(
     stats: PlayerStats,
     canClaimDailyAdDice: Boolean,
@@ -2106,14 +3437,14 @@ fun SugorokuEventDialog(
     var reachedGoal by remember { mutableStateOf(false) }
 
     val remainStepsForNextDice = SUGOROKU_STEPS_PER_DICE - (stats.totalSteps % SUGOROKU_STEPS_PER_DICE)
-    val playerIcon = stats.companionMonster?.emoji ?: "🧭"
+    val playerIcon = stats.companionMonster?.emoji ?: "🚶"
 
     LaunchedEffect(isRolling) {
         if (isRolling) {
-            for (step in 1..8) {
+            for (step in 1..10) {
                 rollingFace = Random.nextInt(1, 7)
                 SfxManager.playGachaTick(step)
-                delay(85L)
+                delay(80L)
             }
             val finalRoll = Random.nextInt(1, 7)
             rollingFace = finalRoll
@@ -2127,6 +3458,68 @@ fun SugorokuEventDialog(
         }
     }
 
+    // 20マス（index 0〜19）を外周ぐるっと1周する5列×7行のボード配置
+    // 上辺(左→右): 0, 1, 2, 3, 4
+    // 右辺(上→下): 5, 6, 7, 8, 9
+    // 下辺(右→左): 14, 13, 12, 11, 10
+    // 左辺(下→上): 15, 16, 17, 18, 19(GOAL)
+    val topRowIndices = listOf(0, 1, 2, 3, 4)
+    val midRowsPairs = listOf(
+        19 to 5,
+        18 to 6,
+        17 to 7,
+        16 to 8,
+        15 to 9
+    )
+    val bottomRowIndices = listOf(14, 13, 12, 11, 10)
+
+    @Composable
+    fun SugorokuLoopCell(tileIndex: Int, modifier: Modifier = Modifier) {
+        val tile = SUGOROKU_BOARD.getOrElse(tileIndex) { SUGOROKU_BOARD.first() }
+        val isHere = stats.sugorokuPos == tile.index
+        val isGoal = tile.type == "GOAL"
+        val isStart = tile.index == 0
+        val bg = when {
+            isHere -> Color(0xFFEDE9FE)
+            isGoal -> Color(0xFFFCE7F3)
+            isStart -> Color(0xFFDBEAFE)
+            else -> Color.White.copy(alpha = 0.95f)
+        }
+        val borderCol = when {
+            isHere -> Color(0xFF7C3AED)
+            isGoal -> Color(0xFFDB2777)
+            isStart -> Color(0xFF2563EB)
+            else -> Color(0xFFEF4444)
+        }
+        Box(
+            modifier = modifier
+                .height(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(bg)
+                .border(if (isHere || isGoal || isStart) 2.5.dp else 1.5.dp, borderCol, RoundedCornerShape(8.dp))
+                .padding(1.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = if (isHere) playerIcon else tile.emoji,
+                    fontSize = if (isHere) 16.sp else 14.sp
+                )
+                Text(
+                    text = when {
+                        isStart -> "START"
+                        isGoal -> "GOAL"
+                        else -> tile.label
+                    },
+                    fontSize = 7.sp,
+                    fontWeight = if (isHere || isGoal || isStart) FontWeight.ExtraBold else FontWeight.Bold,
+                    color = if (isHere) Color(0xFF5B21B6) else Color(0xFF111827),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -2136,7 +3529,7 @@ fun SugorokuEventDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🎲 お散歩すごろくイベント", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("🎲 お散歩すごろく（全20マス一周）", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = "🎲 ${stats.sugorokuDice}個",
                         fontSize = 15.sp,
@@ -2145,8 +3538,8 @@ fun SugorokuEventDialog(
                     )
                 }
                 Text(
-                    text = "ゴール報酬: ${EX_EVENT_MONSTER.emoji}[EX] ${EX_EVENT_MONSTER.name}（${stats.sugorokuLaps}周達成）",
-                    fontSize = 11.sp,
+                    text = "周回報酬: ${EX_EVENT_MONSTER.emoji}[EX] ${EX_EVENT_MONSTER.name}（現在 ${stats.sugorokuLaps}周達成 / 余り歩数繰越）",
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFFDB2777)
                 )
@@ -2160,79 +3553,127 @@ fun SugorokuEventDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // 20マス＋スタートを5列グリッド風で表示
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SUGOROKU_BOARD.chunked(5).forEach { rowTiles ->
+                // 街並み背景付き 20マス外周ループ盤面 ＋ 中央ルーレットドラム
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(2.dp, Color(0xFF1F2937), RoundedCornerShape(14.dp))
+                ) {
+                    SugorokuTownBackground(modifier = Modifier.matchParentSize())
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        // 上辺（0 → 1 → 2 → 3 → 4）
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            rowTiles.forEach { tile ->
-                                val isHere = stats.sugorokuPos == tile.index
-                                val isGoal = tile.type == "GOAL"
-                                val bg = when {
-                                    isHere -> Color(0xFFDDD6FE)
-                                    isGoal -> Color(0xFFFCE7F3)
-                                    tile.index < stats.sugorokuPos -> Color(0xFFF3F4F6)
-                                    else -> Color.White
-                                }
-                                val borderCol = when {
-                                    isHere -> Color(0xFF7C3AED)
-                                    isGoal -> Color(0xFFDB2777)
-                                    else -> Color.LightGray
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(bg)
-                                        .border(if (isHere || isGoal) 2.dp else 1.dp, borderCol, RoundedCornerShape(6.dp))
-                                        .padding(2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = if (isHere) playerIcon else tile.emoji,
-                                            fontSize = 16.sp
-                                        )
-                                        Text(
-                                            text = if (tile.index == 0) "S" else if (isGoal) "GOAL" else "${tile.index}.${tile.label}",
-                                            fontSize = 7.sp,
-                                            fontWeight = if (isHere || isGoal) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1
-                                        )
-                                    }
+                            topRowIndices.forEach { idx ->
+                                SugorokuLoopCell(tileIndex = idx, modifier = Modifier.weight(1f))
+                            }
+                        }
+
+                        // 中段（左列 19〜15 ＋ 中央ルーレット窓 ＋ 右列 5〜9）
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // 左列（19 GOAL ← 18 ← 17 ← 16 ← 15）
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                midRowsPairs.forEach { (leftIdx, _) ->
+                                    SugorokuLoopCell(tileIndex = leftIdx, modifier = Modifier.fillMaxWidth())
                                 }
                             }
-                            repeat(5 - rowTiles.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+
+                            // 中央ラッキールーレットドラム
+                            Box(
+                                modifier = Modifier
+                                    .weight(3f)
+                                    .height(232.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFF111827),
+                                                Color(0xFF450A0A),
+                                                Color(0xFF7F1D1D),
+                                                Color(0xFF450A0A),
+                                                Color(0xFF111827)
+                                            )
+                                        )
+                                    )
+                                    .border(3.dp, Color(0xFFF3F4F6), RoundedCornerShape(12.dp))
+                                    .padding(8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val prev2 = ((rollingFace + 3) % 6) + 1
+                                val prev1 = ((rollingFace + 4) % 6) + 1
+                                val next1 = (rollingFace % 6) + 1
+                                val next2 = ((rollingFace + 1) % 6) + 1
+
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.SpaceEvenly,
+                                    modifier = Modifier.fillMaxHeight()
+                                ) {
+                                    Text("$prev2", fontSize = 13.sp, color = Color.White.copy(alpha = 0.25f), fontWeight = FontWeight.Bold)
+                                    Text("$prev1", fontSize = 20.sp, color = Color.White.copy(alpha = 0.55f), fontWeight = FontWeight.Bold)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("▶ ", fontSize = 20.sp, color = Color(0xFFFACC15), fontWeight = FontWeight.ExtraBold)
+                                        Text(
+                                            text = "$rollingFace",
+                                            fontSize = 38.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                    Text("$next1", fontSize = 20.sp, color = Color.White.copy(alpha = 0.55f), fontWeight = FontWeight.Bold)
+                                    Text("$next2", fontSize = 13.sp, color = Color.White.copy(alpha = 0.25f), fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = if (isRolling) "ルーレット回転中…" else "現在 ${stats.sugorokuPos + 1}/20マス",
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFFDE047),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            // 右列（5 → 6 → 7 → 8 → 9）
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                midRowsPairs.forEach { (_, rightIdx) ->
+                                    SugorokuLoopCell(tileIndex = rightIdx, modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+
+                        // 下辺（14 ← 13 ← 12 ← 11 ← 10）
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            bottomRowIndices.forEach { idx ->
+                                SugorokuLoopCell(tileIndex = idx, modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
 
-                // サイコロ演出／結果メッセージ
-                if (isRolling) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F3FF)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.5.dp, Color(0xFF7C3AED), RoundedCornerShape(10.dp))
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("🎲 $rollingFace", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF7C3AED))
-                            Text("サイコロを振っています…", fontSize = 11.sp, color = Color(0xFF5B21B6))
-                        }
-                    }
-                } else if (feedbackMsg != null) {
+                // 結果メッセージ
+                if (feedbackMsg != null && !isRolling) {
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = if (reachedGoal) Color(0xFFFDF2F8) else Color(0xFFECFDF5)
@@ -2253,7 +3694,7 @@ fun SugorokuEventDialog(
                                 color = if (reachedGoal) Color(0xFF9D174D) else Color(0xFF047857)
                             )
                             if (reachedGoal) {
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Button(
                                     onClick = {
                                         onDismiss()
@@ -2277,11 +3718,11 @@ fun SugorokuEventDialog(
                         isRolling = true
                     },
                     enabled = stats.sugorokuDice > 0 && !isRolling,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (stats.sugorokuDice > 0) "🎲 サイコロを振る (残${stats.sugorokuDice}個)" else "🎲 サイコロがありません（歩いて貯めよう！）",
+                        text = if (stats.sugorokuDice > 0) "🎲 ルーレットを回す (残${stats.sugorokuDice}個)" else "🎲 サイコロがありません（歩いて貯めよう！）",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
