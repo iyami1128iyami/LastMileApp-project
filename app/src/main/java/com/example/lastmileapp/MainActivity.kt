@@ -1014,7 +1014,12 @@ fun LastMileAppScreen() {
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("🎯", fontSize = 14.sp)
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("🎯", fontSize = 14.sp)
+                        }
                     }
                 }
             }
